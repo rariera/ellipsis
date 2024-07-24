@@ -1,0 +1,78 @@
+<?xml version='1.0' encoding='utf-8'?>
+<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="uuid_id">
+  <metadata xmlns:opf="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:calibre="http://calibre.kovidgoyal.net/2009/metadata">
+    <dc:title>The Serving of Servants</dc:title>
+    <meta name="calibre:timestamp" content="2024-07-04T15:36:43.317199+00:00"/>
+    <dc:language>en</dc:language>
+    <dc:creator opf:file-as="caffeinatedflumadiddle" opf:role="aut">CaffeinatedFlumadiddle</dc:creator>
+    <dc:identifier id="uuid_id" opf:scheme="uuid">7b2800df-ecf0-467b-a8a6-f25441872964</dc:identifier>
+    <meta name="calibre:title_sort" content="serving of servants, the"/>
+    <dc:description>&lt;p&gt;When a new position is made in the royal household to oversee the servants, Arthur didn’t think much of it. It was only days later when he noticed the mysterious injuries appearing on frightened servants that the prince decided to go undercover and to find out what is going on. &lt;/p&gt;&lt;p&gt;Meanwhile, Merlin thinks the newest servant is a mess. &lt;/p&gt;&lt;p&gt;Or&lt;/p&gt;&lt;p&gt;Arthur learns what it is like to be a servant and learns some interesting thing about his own servant.&lt;/p&gt;</dc:description>
+    <dc:publisher>Archive of Our Own</dc:publisher>
+    <meta name="calibre:series" content="The Grand and Dramatic Adventures of Nobleman Meravice and his Servant Arnold"/>
+    <meta name="calibre:series_index" content="1"/>
+    <dc:subject>Fanworks</dc:subject>
+    <dc:subject>Teen And Up Audiences</dc:subject>
+    <dc:subject>Merlin (TV)</dc:subject>
+    <dc:subject>Merlin/Arthur Pendragon (Merlin)</dc:subject>
+    <dc:subject>Merlin &amp; Arthur Pendragon (Merlin)</dc:subject>
+    <dc:subject>Arthur Pendragon (Merlin)</dc:subject>
+    <dc:subject>Merlin (Merlin)</dc:subject>
+    <dc:subject>Gwen (Merlin)</dc:subject>
+    <dc:subject>Gaius (Merlin)</dc:subject>
+    <dc:subject>Uther Pendragon (Merlin)</dc:subject>
+    <dc:subject>Morgana (Merlin)</dc:subject>
+    <dc:subject>some violence</dc:subject>
+    <dc:subject>I lied</dc:subject>
+    <dc:subject>much violence</dc:subject>
+    <dc:subject>but most of it is offscreen though</dc:subject>
+    <dc:subject>there is no such thing as offscreen in writing</dc:subject>
+    <dc:subject>But whatever</dc:subject>
+    <dc:subject>Magic Revealed</dc:subject>
+    <dc:subject>Explicit Language</dc:subject>
+    <dc:subject>Good Morgana (Merlin)</dc:subject>
+    <dc:subject>Gen</dc:subject>
+    <dc:subject>M/M</dc:subject>
+    <dc:subject>Choose Not To Use Archive Warnings</dc:subject>
+    <dc:subject>essentially Arthur goes undercover as a servant</dc:subject>
+    <dc:subject>and is learning how much it sucks to be a servant</dc:subject>
+    <dc:subject>and then accidentally gets roped into Merlin's magic</dc:subject>
+    <dc:subject>Slight Canon Divergence</dc:subject>
+    <dc:date>2019-09-19T00:00:00+00:00</dc:date>
+  </metadata>
+  <manifest>
+    <item id="html14" href="The_Serving_of_Servants_split_000.xhtml" media-type="application/xhtml+xml"/>
+    <item id="html13" href="The_Serving_of_Servants_split_001.xhtml" media-type="application/xhtml+xml"/>
+    <item id="html12" href="The_Serving_of_Servants_split_002.xhtml" media-type="application/xhtml+xml"/>
+    <item id="html11" href="The_Serving_of_Servants_split_003.xhtml" media-type="application/xhtml+xml"/>
+    <item id="html10" href="The_Serving_of_Servants_split_004.xhtml" media-type="application/xhtml+xml"/>
+    <item id="html9" href="The_Serving_of_Servants_split_005.xhtml" media-type="application/xhtml+xml"/>
+    <item id="html8" href="The_Serving_of_Servants_split_006.xhtml" media-type="application/xhtml+xml"/>
+    <item id="html7" href="The_Serving_of_Servants_split_007.xhtml" media-type="application/xhtml+xml"/>
+    <item id="html6" href="The_Serving_of_Servants_split_008.xhtml" media-type="application/xhtml+xml"/>
+    <item id="html5" href="The_Serving_of_Servants_split_009.xhtml" media-type="application/xhtml+xml"/>
+    <item id="html4" href="The_Serving_of_Servants_split_010.xhtml" media-type="application/xhtml+xml"/>
+    <item id="html3" href="The_Serving_of_Servants_split_011.xhtml" media-type="application/xhtml+xml"/>
+    <item id="html2" href="The_Serving_of_Servants_split_012.xhtml" media-type="application/xhtml+xml"/>
+    <item id="html1" href="The_Serving_of_Servants_split_013.xhtml" media-type="application/xhtml+xml"/>
+    <item id="page_css" href="page_styles.css" media-type="text/css"/>
+    <item id="css" href="stylesheet.css" media-type="text/css"/>
+    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+  </manifest>
+  <spine toc="ncx">
+    <itemref idref="html14"/>
+    <itemref idref="html13"/>
+    <itemref idref="html12"/>
+    <itemref idref="html11"/>
+    <itemref idref="html10"/>
+    <itemref idref="html9"/>
+    <itemref idref="html8"/>
+    <itemref idref="html7"/>
+    <itemref idref="html6"/>
+    <itemref idref="html5"/>
+    <itemref idref="html4"/>
+    <itemref idref="html3"/>
+    <itemref idref="html2"/>
+    <itemref idref="html1"/>
+  </spine>
+</package>
