@@ -3,8 +3,11 @@
 import ebooklib
 from ebooklib import epub
 from bs4 import BeautifulSoup
+import sys
 
 from search import make_book_array
+
+source_title = "testdata/The_Serving_of_Servants.epub"
 
 def prepare_ebooks(source_title, percy_title):
     source_epub = epub.read_epub(source_title) # This is the reading-the-books story.
@@ -28,6 +31,28 @@ def set_metadata(book, source):
     book.set_language('en')
 
     book.add_author(source.get_metadata('DC', 'creator')[0][0])
+
+def get_heading(soup, name):
+    for i in range(6):
+        tag = "h" + str(i)
+        heading = soup.find_all(tag)
+        if len(heading) > 0:
+            return heading[0].get_text()
+
+    print(f"Error: No heading found for chapter {name}.", file=sys.stderr)
+
+def parse_xhtml(text):
+    unequals = []
+
+    for index, letter in enumerate(text):
+        if letter in ["<", ">"]:
+            unequals.append(index)
+
+    for index in range(0, len(unequals), 2):
+        start = unequals[index]
+        finish = unequals[index + 1]
+        print(text[start:finish + 1])
+
 
 def do_book_binding(book, toc, spine):
     book.toc = toc
@@ -57,7 +82,7 @@ def print_htmls(htmls):
 
         print('----------------------------------')
 
-        text = [para.get_text() for para in soup.find_all('p')]
+        text = [para for para in soup.find_all('p')]
         for line in text:
             print(line)
 
@@ -71,16 +96,6 @@ def print_all_items(book):
         print('NAME : ', item.get_name())
     print('==================================')
 
-
-def get_heading(soup, name):
-    heading1 = soup.find_all('h1')
-    if len(heading1) > 0:
-        return heading1[0].get_text()
-    heading2 = soup.find_all('h2')
-    if len(heading2) > 0:
-        return heading2[0].get_text()
-    else:
-        print(f"Error: No heading found for chapter {name}.")
 
 def nav_css():
     filename = "css/nav.css"
@@ -108,4 +123,9 @@ def stylesheet_css():
 
     return stylesheet
 
+
+if __name__ == "__main__":
+    source_epub = epub.read_epub(source_title) # This is the reading-the-books story.
+    source_htmls = source_epub.get_items_of_type(ebooklib.ITEM_DOCUMENT)
+    print_htmls(source_htmls)
 

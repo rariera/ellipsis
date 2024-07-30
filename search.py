@@ -34,18 +34,31 @@ def print_ten(chapter):
         count += 1
 
 def lookup_fragment(arrays, fragment):
+    # instances = [ (chap, line) tuples for all matches]
+    instances = []
     for x, chapter in enumerate(arrays):
         for y, line in enumerate(chapter):
             m = re.findall(fragment, line.get_text())
             if m == None:
                 continue
+            else:
+                instances.append((x, y))
 
-            for thing in m:
-                print(f"[{x}, {y}], '{thing}'\n\n{line.get_text()}")
+    return instances
 
-def clean_fragment(fragment):
-    # TODO Clean fragment of stuff we don't care about in our checking.
-    return fragment
+# TODO Add mode stuff.
+# mode: True = clean completely, False = just change problematic punctuation.
+def clean_fragment(line, mode):
+    # Send to lower.
+    line = line.lower()
+
+    # Use re.findall() to split into tokens of just [A-Za-z0-9], stripping out punctuation.
+    tokens = re.findall("A-Za-z0-9", line)
+
+    # String back together. ;)
+    final_str = " ".join(tokens)
+
+    return final_str
 
 
 if __name__ == "__main__":
