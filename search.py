@@ -17,7 +17,7 @@ def make_book_array(htmls):
         soup = BeautifulSoup(item.get_content(), 'html.parser')
         paras = []
         for para in soup.find_all("p"):
-            paras.append(para)
+            paras.append(para.get_text())
             
         arrays.append(paras)
 

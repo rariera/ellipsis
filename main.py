@@ -12,11 +12,11 @@ from book_functions import prepare_ebooks, get_heading, parse_xhtml, do_book_bin
 After that, we'll encapsulate this in a shell script that will copy over the metadata files from the
 original epub and zip it up again. Then we'll test that - that'd be a lot easier than trying to
 rebuild everything from scratch.
-[Note: we may need to find an epub-specific zipping and unzipping tool. Do .xhtml stuff first.
+[Noe: we may need to find an epub-specific zipping and unzipping tool. Do .xhtml stuff first.
 
 """
 
-source_title = "testdata/The_Serving_of_Servants.epub"
+source_title = "testdata/Character_is_Destiny.epub"
 percy_title = "testdata/tlt.epub"
 
 def main():
@@ -59,20 +59,30 @@ def do_ellipses(item, percy, soup):
 
     text = item.get_content().decode('utf-8')
     
-    # TODO: Parse html document by splitting it down to things that are <> </>. Maybe make a tree?
-    parse_xhtml(text)
+    lines = parse_xhtml(text)
+    final = []
 
-    """
-    for line in soup.find_all():
-        text = line.getText()
-        attributes = line.attrs
-        print(text)
-        print(attributes)
-        m = re.search("[<]p", str(line))
-        if m == None:
-            print(line)
+    for line in lines:
+        m0 = re.search("[<]p class[=]", line)
+        if m0 == None:
+            final.append(line)
             continue
-    """
+
+        regex = "([.][.][.]+|…)"
+        m1 = re.search(regex, line)
+        if m1 == None:
+            final.append(line)
+            continue
+
+        tags = get_tags(line)
+
+        tokens = re.split(regex, line)
+        print()
+        print(line)
+
+        
+
+
     # Iterate over all 'p' in soup.
 
     # Check for ellipses.
@@ -80,7 +90,18 @@ def do_ellipses(item, percy, soup):
     # In ellipsis cases, do_search them.
 
     # TODO Remove this line when things are finished.
-    return soup
+    return item.get_content()
+
+def get_tags(line):
+    unequals = []
+
+    for index, letter in enumerate(line):
+        if letter in ["<", ">"]:
+            unequals.append(index)
+
+    for index in range(0, len_unequals, 2):
+        # We want to check for every > if the space between it and the next < has any alphanumeric characters.
+
 
 def do_search():
     pass    
