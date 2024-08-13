@@ -33,33 +33,61 @@ def print_ten(chapter):
         print(f"item: {item}.")
         count += 1
 
-def lookup_fragment(arrays, fragment):
+def lookup_fragment(fragment, arrays):
     # instances = [ (chap, line) tuples for all matches]
     instances = []
     for x, chapter in enumerate(arrays):
         for y, line in enumerate(chapter):
-            m = re.findall(fragment, line.get_text())
-            if m == None:
+            # TODO Potentially change back.
+            clean_line = clean_fragment(line, "total")
+            m = re.findall(fragment, clean_line)
+            if m == []:
                 continue
             else:
                 instances.append((x, y))
 
     return instances
 
-# TODO Add mode stuff.
-# mode: True = clean completely, False = just change problematic punctuation.
+# mode: "total" = clean completely, tags = remove tags and fix punc, punc = just fix punctuation.
 def clean_fragment(line, mode):
-    # Send to lower.
-    line = line.lower()
+    if mode != "punc":
+        string = re.sub("[<][^<>]+[>]", "", line)
+    else:
+        string = line
 
-    # Use re.findall() to split into tokens of just [A-Za-z0-9], stripping out punctuation.
-    tokens = re.findall("A-Za-z0-9", line)
+    # TODO Add substitutions for stuff we want to streamline for checking purposes: e.g. "", '', etc? Look through a book to see.
+    string = re.sub("“", "\"", string)
+    string = re.sub("”", "\"", string)
+    string = re.sub("‘", "\'", string)
+    string = re.sub("’", "\'", string)
 
-    # String back together. ;)
-    final_str = " ".join(tokens)
 
-    return final_str
+    if mode == "total":
+        # Send to lower.
+        string = string.lower()
 
+        # Use re.findall() to split into tokens of just [A-Za-z0-9], stripping out punctuation.
+        tokens = []
+        for letter in string:
+            if letter.isalnum() or letter == " ":
+                tokens.append(letter)
+
+        string = "".join(tokens)
+        string = string.strip()
+        words = string.split(" ")
+
+
+        # String back together. ;)
+        string = " ".join(words)
+        string = re.sub("[ ]+", " ", string)
+
+
+    return string
+
+
+# Swap unwanted regex1 for equivalent regex2.
+def substitute(line, regex1, regex2):
+    return re.sub(regex1, regex2, line)
 
 if __name__ == "__main__":
     thief = epub.read_epub(title)

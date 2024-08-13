@@ -151,6 +151,13 @@ def get_innards(text, tag_type, start, finish):
     else:
         return text[start + 1:finish]
 
+# Given a tag, e.g. <p class=blah>, get action: p.
+def get_tag_action(tag):
+    tag_type = get_tag_type(tag)
+    scoop = tag[1:len(tag) - 2]
+    innards = get_innards(tag, tag_type, 0, len(tag) - 1)
+    tokens = innards.split(" ")
+    return tokens[0]
 
 def do_book_binding(book, toc, spine):
     book.toc = toc
