@@ -11,7 +11,6 @@ OPENING = 0
 CLOSING = 1
 COMPLETE = 2
 
-source_title = "testdata/The_Serving_of_Servants.epub"
 special = ["?xml", "!DOCTYPE", "html", "head", "body", "div"]
 
 def prepare_ebooks(source_title, percy_title):
@@ -45,6 +44,7 @@ def get_heading(soup, name):
             return heading[0].get_text()
 
     print(f"Error: No heading found for chapter {name}.", file=sys.stderr)
+    return "Chapter X"
 
 def parse_xhtml(text):
     unequals = []
@@ -166,9 +166,9 @@ def do_book_binding(book, toc, spine):
     book.add_item(epub.EpubNcx())
     book.add_item(epub.EpubNav())
 
+    """
     stylesheet = stylesheet_css()
     book.add_item(stylesheet)
-    """
     nav = nav_css()
     book.add_item(nav)
     """

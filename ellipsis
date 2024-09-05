@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 
+import os
+import sys
 import ebooklib
 from ebooklib import epub
 from bs4 import BeautifulSoup
 import re
 
 from book_functions import prepare_ebooks, get_heading, parse_xhtml, get_tag_action, do_book_binding
-from search import lookup_fragment, clean_fragment
+from search import lookup_fragments, clean_fragment
 
 # TODO Right now we're just handling whole line-for-line substitutions, but we should later add
 # functionality for partial-line substitutions - i.e. ones where one side of the quote is bounded
@@ -23,10 +25,18 @@ from search import lookup_fragment, clean_fragment
 """
 
 
-source_title = "testdata/lorixjake_tlt.epub"
-percy_title = "testdata/tlt.epub"
 
-def main():
+def main(argv):
+    if len(argv) == 3:
+        source_title = argv[1]
+        percy_title = argv[2]
+    else:
+        source_title = "testdata/lorixjake_tlt.epub"
+        percy_title = "testdata/tlt.epub"
+
+
+    check_files(source_title, percy_title)
+
     # source_htmls, percy are both lists
     book, source_htmls, percy = prepare_ebooks(source_title, percy_title)
 
@@ -34,6 +44,14 @@ def main():
 
     do_book_binding(book, toc, spine)
 
+def check_files(source_title, percy_title):
+    if not os.path.exists(source_title):
+        print(f"Error: source file {source_title} does not exist.", file=sys.stderr)
+        exit(1)
+
+    if not os.path.exists(percy_title):
+        print(f"Error: arrays file {percy_title} does not exist.", file=sys.stderr)
+        exit(1)
 
 def process_chapters(book, source_htmls, percy):
     toc = []
@@ -99,13 +117,15 @@ def do_ellipses(item, percy, soup):
                 continue
 
             tokens.append(fragment)
-      
+     
+        sentence = clean_fragment(line, "tags")
+
         instances = get_instances(tokens, percy)
         if no_instances(instances[0]) and no_instances(instances[1]):
+            print(f"Not Found: {sentence}", end="")
             final.append(line)
             continue
 
-        sentence = clean_fragment(line, "tags")
         # Note: we will only really need to pass sentence into assemble line if we are 
         # Considering the embedded case.
         final_lines, given_chapter = assemble_line(instances, percy, get_biggest_key(chapters), sentence) 
@@ -138,8 +158,11 @@ def get_biggest_key(chapters):
     if chapters == {}:
         return -1
     else:
-        return max(chapters, key=chapters.get)
-
+        biggest = max(chapters, key=chapters.get)
+        if chapters[biggest] >= 5:
+            return biggest
+        else:
+            return -1
 
 def assemble_line(instances, percy, chapter_index, initial_line):
     final_lines = []
@@ -147,7 +170,15 @@ def assemble_line(instances, percy, chapter_index, initial_line):
     start_instances = instances[0]
     finish_instances = instances[1]
         
-    start_pos, finish_pos = choose_instances(start_instances, finish_instances)
+    start_pos, finish_pos = choose_instances(start_instances, finish_instances, chapter_index)
+    if start_pos == None or finish_pos == None:
+        # TODO: flag these with prints for error checking!!
+        print(f"Not Quality: {initial_line}", end="")
+        print()
+        return [initial_line], -1
+    else:
+        print("---")
+
 
     chapter = start_pos[0]
     start = start_pos[1]
@@ -160,29 +191,31 @@ def assemble_line(instances, percy, chapter_index, initial_line):
         for line in percy[chapter][start:finish + 1]:
             final_lines.append(line)
 
-    if chapter_index != -1 and chapter_index != chapter:
-        # The cases we're getting for this are those in which the start and end fragments both have
-        # several options - we might trial something.
-        print(f"Chapter: {chapter}.")
-        print(f"Start: {start}.")
-        print(f"finish: {finish}.")
-        print(f"Initial line: {initial_line}", end="")
-        print(f"Result: {percy[chapter][start]}")
-        print()
-        return [initial_line], -1
-    
-
     return final_lines, chapter
 
 
-def choose_instances(start_instances, finish_instances):
+def choose_instances(start_instances, finish_instances, chapter_index):
     start_pos = -1
     finish_pos = -1
 
     # TODO Consider cases of multiple instances - for now, we're just choosing best case by
     # if start and end are in the same chapter.
 
-    # Distinguish instances to find the right ones for this quote.
+    if no_instances(start_instances) and no_instances(finish_instances):
+        return None, None
+    elif no_instances(start_instances):
+        finish_instances = find_chapter_indexes(finish_instances, chapter_index)
+    elif no_instances(finish_instances):
+        start_instances = find_chapter_indexes(start_instances, chapter_index)
+    else:
+        start_instances, finish_instances = find_common_chapters(start_instances, finish_instances)
+        start_instances = find_chapter_indexes(start_instances, chapter_index)
+        finish_instances = find_chapter_indexes(finish_instances, chapter_index)
+        # TODO Proximity checking.
+
+    # Now choose first index of what's left.
+    if no_instances(start_instances) and no_instances(finish_instances):
+        return None, None
     if no_instances(start_instances):
         # Just consider finish instances for the entire thing.
         start_pos = finish_instances[0]
@@ -190,46 +223,9 @@ def choose_instances(start_instances, finish_instances):
     elif no_instances(finish_instances):
         start_pos = start_instances[0]
         finish_pos = start_instances[0]
-    elif len(start_instances) > 1 and len(finish_instances) == 1:
-        found = False
-        for start in start_instances:
-            if check_same_chapter(start, finish_instances[0]):
-                start_pos = start
-                finish_pos = finish_instances[0]
-                found = True
-                break
-        
-        if not found:
-            start_pos = finish_instances[0]
-            finish_pos = finish_instances[0]
-
-    elif len(finish_instances) > 1 and len(start_instances) == 1:
-        found = False
-        for finish in finish_instances:
-            if check_same_chapter(start_instances[0], finish):
-                start_pos = start_instances[0]
-                finish_pos = finish
-                found = True
-                break
-        
-        if not found:
-            start_pos = start_instances[0]
-            finish_pos = start_instances[0]
-    elif len(start_instances) == 1 and len(finish_instances) == 1:
-        if check_same_chapter(start_instances[0], finish_instances[0]):
-            start_pos = start_instances[0]
-            finish_pos = finish_instances[0]
-        else:
-            start_pos = start_instances[0]
-            finish_pos = start_instances[0]
     else:
-        # TODO Case where there are multiple alternatives of both.
-        if check_same_chapter(start_instances[0], finish_instances[0]):
-            start_pos = start_instances[0]
-            finish_pos = finish_instances[0]
-        else:
-            start_pos = start_instances[0]
-            finish_pos = start_instances[0]
+        start_pos = start_instances[0]
+        finish_pos = finish_instances[0]
 
     return start_pos, finish_pos
 
@@ -238,11 +234,18 @@ def no_instances(instances):
         return True
     return False
 
-def check_same_chapter(start_pos, finish_pos):
-    if start_pos[0] == finish_pos[0]:
-        return True
+def find_chapter_indexes(instances, chapter_index):
+    if chapter_index == -1:
+        # We don't yet have a valid chapter index found for this chapter.
+        return instances
 
-    return False
+    good = []
+
+    for instance in instances:
+        if instance[0] == chapter_index:
+            good.append(instance)
+
+    return good
 
 
 def find_common_chapters(start_instances, finish_instances):
@@ -252,9 +255,8 @@ def find_common_chapters(start_instances, finish_instances):
     # Iterate over start_instances
     for start in start_instances:
         # Iterate over finish instances
-        for finish in finish_instances
-            # If finish_instance[0] == start_instance[chapter]:
-            if finish[0] == start[0]
+        for finish in finish_instances:
+            if finish[0] == start[0]:
                 # These two share a chapter.
                 good_starts.append(start)
                 good_finishes.append(finish)
@@ -265,17 +267,14 @@ def get_instances(tokens, percy):
     if len(tokens) != 2:
         return None, None
 
-    #print(f"Tokens[0]: {tokens[0]}")
-    #print(f"Tokens[1]: {tokens[1]}")
-
     if tokens[0] != "" and tokens[1] != "":
-        start_instances = lookup_fragment(tokens[0], percy)
-        finish_instances = lookup_fragment(tokens[1], percy)
+        start_instances = lookup_fragments(tokens[0], percy)
+        finish_instances = lookup_fragments(tokens[1], percy)
     elif tokens[0] == "":
         start_instances = None
-        finish_instances = lookup_fragment(tokens[1], percy)
+        finish_instances = lookup_fragments(tokens[1], percy)
     elif tokens[1] == "":
-        start_instances = lookup_fragment(tokens[0], percy)
+        start_instances = lookup_fragments(tokens[0], percy)
         finish_instances = None
     else:
         start_instances = None
@@ -309,15 +308,16 @@ def get_tags(line):
             index += 1
 
     start_tags = tags[0:index + 1]
+    start_tags.append("<b>")
     end_tags = tags[len(tags) - 1 - index:len(tags)]
+    end_tags.insert(0, "</b>")
 
     start = "".join(start_tags)
     end = "".join(end_tags)
-
 
     return start, end
 
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv)

@@ -33,7 +33,7 @@ def print_ten(chapter):
         print(f"item: {item}.")
         count += 1
 
-def lookup_fragment(fragment, arrays):
+def lookup_fragments(fragment, arrays):
     # instances = [ (chap, line) tuples for all matches]
     instances = []
     for x, chapter in enumerate(arrays):
