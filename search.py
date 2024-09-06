@@ -38,7 +38,8 @@ def lookup_fragments(fragment, arrays):
     instances = []
     for x, chapter in enumerate(arrays):
         for y, line in enumerate(chapter):
-            # TODO Potentially change back.
+            # TODO Make alternate modes of comparing for different sized fragments. Diff cleaning.
+            fragment = clean_fragment(fragment, "total")
             clean_line = clean_fragment(line, "total")
             m = re.findall(fragment, clean_line)
             if m == []:
@@ -52,6 +53,7 @@ def lookup_fragments(fragment, arrays):
 def clean_fragment(line, mode):
     if mode != "punc":
         string = re.sub("[<][^<>]+[>]", "", line)
+        string = re.sub("\n", "", string)
     else:
         string = line
 

@@ -98,36 +98,29 @@ def do_ellipses(item, percy, soup):
             final.append(cleaned)
             continue
 
-        regex = "[ ]?[\[]?([.][.][.]+|…)[\]]?[ ]?"
+
+        # Check if this line contains an ellipsis.
+        regex = "[ ]?[\\[]?([.][.][.]+|…)[\\]]?[ ]?"
         m1 = re.search(regex, line)
         if m1 == None:
-
             final.append(line)
             continue
 
         tags = get_tags(line)
-
-        
-        raw_tokens = re.split(regex, line)
-        tokens = []
-        empties = 0
-        for i, token in enumerate(raw_tokens):
-            fragment = clean_fragment(token, "total")
-            if fragment == "" and i == 1:
-                continue
-
-            tokens.append(fragment)
-     
         sentence = clean_fragment(line, "tags")
 
+        # TODO Rejig this part - check for regex ellipsis in the parts, remove ellipses.
+        # Then send the parts to lookup. We'll do cleanup upon delivery.
+        tokens = get_fragments(sentence, regex)
         instances = get_instances(tokens, percy)
         if no_instances(instances[0]) and no_instances(instances[1]):
-            print(f"Not Found: {sentence}", end="")
+            print(f"Not Found: {sentence}")
             final.append(line)
             continue
 
         # Note: we will only really need to pass sentence into assemble line if we are 
         # Considering the embedded case.
+        # TODO Figure out why sentence exists here and where it's going in general case?
         final_lines, given_chapter = assemble_line(instances, percy, get_biggest_key(chapters), sentence) 
         if given_chapter != -1:
             chapters = add_to_key(chapters, given_chapter)
@@ -144,6 +137,22 @@ def do_ellipses(item, percy, soup):
     new_chapter = list_to_string(final).encode('utf-8')
 
     return new_chapter
+
+# TODO Our fragment arrays can now contain more than two fragments. Implement this functionality
+# elsewhere.
+def get_fragments(line, regex):
+    """Do basic line cleaning, split into fragments by regex."""
+    
+    raw_tokens = re.split(regex, line)
+    tokens = []
+    for i, token in enumerate(raw_tokens):
+        m = re.search(regex, token)
+        if m:
+            continue
+        tokens.append(token)
+    return tokens
+
+
 
 
 def add_to_key(chapters, key):
