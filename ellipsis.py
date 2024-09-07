@@ -121,7 +121,7 @@ def do_ellipses(item, percy, soup):
         # Note: we will only really need to pass sentence into assemble line if we are 
         # Considering the embedded case.
         # TODO Figure out why sentence exists here and where it's going in general case?
-        final_lines, given_chapter = assemble_line(instances, percy, get_biggest_key(chapters), sentence) 
+        final_lines, given_chapter = assemble_line(percy, instances, get_biggest_key(chapters), tokens) 
         if given_chapter != -1:
             chapters = add_to_key(chapters, given_chapter)
 
@@ -173,7 +173,7 @@ def get_biggest_key(chapters):
         else:
             return -1
 
-def assemble_line(instances, percy, chapter_index, initial_line):
+def assemble_line(arrays, instances, chapter_index, tokens):
     final_lines = []
 
     start_instances = instances[0]
@@ -195,12 +195,86 @@ def assemble_line(instances, percy, chapter_index, initial_line):
 
 
     if start == finish:
-        final_lines = [percy[chapter][start]]
+        final_lines = [arrays[chapter][start]]
     else: 
-        for line in percy[chapter][start:finish + 1]:
+        for line in arrays[chapter][start:finish + 1]:
             final_lines.append(line)
 
+    positions = (chapter, start, finish)
+    print(f"TOKENS: {tokens}")
+    print(f"PRE-TRIM: {final_lines}")
+    final_lines = trim_lines(arrays, final_lines, positions, tokens)
+    print(f"POST-TRIM: {final_lines}")
+    print()
+
     return final_lines, chapter
+
+# TODO Handle cases where one/some of the fragments are empty.
+def trim_lines(arrays, final_lines, locations, tokens):
+    length = len(final_lines) 
+
+    chapter = locations[0]
+    start = locations[1]
+    finish = locations[2]
+
+    final_starting_pos = None
+    final_finishing_pos = None
+
+    start_fragment = tokens[0]
+    finish_fragment = tokens[1]
+    frag_start_words = start_fragment.split(" ")
+    frag_finish_words = start_fragment.split(" ")
+
+    # Do start.
+    complete_start_words = final_lines[0].split(" ")
+    final_starting_pos, _ = get_trim_parameters(complete_start_words, frag_start_words)
+    
+    final_first_words = complete_start_words[final_starting_pos:]
+    final_first_line = " ".join(final_first_words)
+    final_lines[0] = final_first_line
+
+    complete_finish_words = final_lines[length - 1].split(" ")
+    final_finishing_pos, _ = get_trim_parameters(complete_finish_words, frag_finish_words)
+    
+    final_last_words = complete_finish_words[:final_finishing_pos]
+    final_last_line = " ".join(final_last_words)
+    final_lines[length - 1] = final_last_line
+
+    return final_lines
+
+def get_trim_parameters(complete_words, fragment_words):
+    first_case = None
+    last_case = None
+
+    # Iterate over words in the first line to get start_pos.
+    first_word = clean_fragment(fragment_words[0], "total")
+    for i, complete_word in enumerate(complete_words):
+        clean_comp_word = clean_fragment(complete_word, "total")
+        
+        if clean_comp_word == first_word:
+            if first_case == None:
+                first_case = i
+            last_case = i
+            positions = compare_fragment(complete_words, fragment_words, i)
+            if positions != None:
+                return positions  
+
+    if first_case != None:
+        return first_case, last_case
+    else:
+        return 0, len(complete_words) - 1
+
+
+def compare_fragment(complete, fragment, starting_pos):
+    # Here, complete and fragment are the lists.
+    for i, fragment_word in enumerate(fragment):
+        clean_frag_word = clean_fragment(fragment_word, "total")
+        clean_comp_word = clean_fragment(complete[starting_pos + i], "total")
+
+        if clean_frag_word != clean_comp_word:
+            return None
+
+    return starting_pos, len(fragment) - 1 + starting_pos
 
 
 def choose_instances(start_instances, finish_instances, chapter_index):

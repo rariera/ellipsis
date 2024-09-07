@@ -11,6 +11,19 @@ from book_functions import make_book_array
 arrays_title = "testdata/tlt.epub"
 regex = "[ ]?[\\[]?([.][.][.]+|…)[\\]]?[ ]?"
 
+"""
+Tests to write:
+    - the rest of the basic tests, just grab four more normals.
+    - Shorts - so some of the ones with just two or three words - 
+    - Multiple ellipsis ones.
+    - Multi-line ones (by which I mean ones that span multiple arrays positions).
+    - Ones that are currently failing/not being found.
+    - [later] Ones where the text isn't quite right? (so with words the wrong way round etc.)
+
+
+"""
+
+
 def test_lookup_basic_1():
     arrays = make_arrays(arrays_title)
 
@@ -24,6 +37,10 @@ def test_lookup_basic_1():
     assert (16, 1) in instances_1
 
     #show_options(arrays, instances_0, instances_1)
+
+
+
+
 
 
 def show_options(arrays, instances_0, instances_1):
