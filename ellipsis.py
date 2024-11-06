@@ -15,12 +15,15 @@ from search import lookup_fragments, clean_fragment
 # by original text.
 
 """
+-> If we can't figure out how to get the epub to find the .css, we can always incorporate the css of each thing directly into the .xhtml pages! (Give this a try.)
+
+
 
 -> Implement the three levels of fragment instance selection: (if applicable) start and end chapter matching, (if applicable) chapter_index checking, (intra-chapter) adjacency matching.
 -> Play around with changing the level of cleaning we do to fragments => see how this affects quality control and missed quotes. (We want to err on the side of catching more, since we can
     wittle down later.
 -> Figure out getting ebooklib css working.
--> Revisit how deeply to go into tags so we don't loose whole-line markings of stuff like italics for quote lines.
+-> Revisit how deeply to go into tags so we don't lose whole-line markings of stuff like italics for quote lines.
 
 """
 
