@@ -152,7 +152,7 @@ def get_fragments(line, regex):
         m = re.search(regex, token)
         if m:
             continue
-        tokens.append(token)
+        tokens.append(clean_fragment(token, "punc"))
     return tokens
 
 
@@ -231,15 +231,17 @@ def trim_lines(arrays, final_lines, locations, tokens):
     # Do start.
     complete_start_words = final_lines[0].split(" ")
     final_starting_pos, _ = get_trim_parameters(complete_start_words, frag_start_words)
+    print(f"Final Starting Position: {final_starting_pos}")
     
     final_first_words = complete_start_words[final_starting_pos:]
     final_first_line = " ".join(final_first_words)
     final_lines[0] = final_first_line
 
     complete_finish_words = final_lines[length - 1].split(" ")
-    final_finishing_pos, _ = get_trim_parameters(complete_finish_words, frag_finish_words)
+    _, final_finishing_pos = get_trim_parameters(complete_finish_words, frag_finish_words)
+    print(f"Final Finishing Position: {final_finishing_pos}")
     
-    final_last_words = complete_finish_words[:final_finishing_pos]
+    final_last_words = complete_finish_words[:final_finishing_pos + 1]
     final_last_line = " ".join(final_last_words)
     final_lines[length - 1] = final_last_line
 

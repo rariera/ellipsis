@@ -64,6 +64,15 @@ def clean_fragment(line, mode):
     string = re.sub("’", "\'", string)
 
 
+    string_parts = string.split(" ")
+    non_empty = []
+    for part in string_parts:
+        if part != "":
+            non_empty.append(part)
+
+    string = " ".join(non_empty)
+
+
     if mode == "total":
         # Send to lower.
         string = string.lower()
