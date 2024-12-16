@@ -230,7 +230,7 @@ def stylesheet_css():
 
 
 if __name__ == "__main__":
-    source_epub = epub.read_epub(source_title) # This is the reading-the-books story.
+    source_epub = epub.read_epub("testdata/lorixjake_tlt.epub") # This is the reading-the-books story.
     source_htmls = source_epub.get_items_of_type(ebooklib.ITEM_DOCUMENT)
     print_htmls(source_htmls)
 

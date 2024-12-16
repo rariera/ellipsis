@@ -106,5 +106,5 @@ if __name__ == "__main__":
     arrays = make_book_array(htmls)
 
     fragment = "why I was too lazy to study for spelling tests"
-    lookup_fragment(arrays, fragment)
+    lookup_fragments(arrays, fragment)
 

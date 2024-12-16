@@ -124,7 +124,7 @@ def do_ellipses(item, percy, soup):
         # Note: we will only really need to pass sentence into assemble line if we are 
         # Considering the embedded case.
         # TODO Figure out why sentence exists here and where it's going in general case?
-        final_lines, given_chapter = assemble_line(percy, instances, get_biggest_key(chapters), tokens) 
+        final_lines, given_chapter = assemble_line(percy, instances, get_biggest_key(chapters), tokens, line) 
         if given_chapter != -1:
             chapters = add_to_key(chapters, given_chapter)
 
@@ -176,7 +176,7 @@ def get_biggest_key(chapters):
         else:
             return -1
 
-def assemble_line(arrays, instances, chapter_index, tokens):
+def assemble_line(arrays, instances, chapter_index, tokens, initial_line):
     final_lines = []
 
     start_instances = instances[0]
