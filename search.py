@@ -62,7 +62,7 @@ def clean_fragment(line, mode):
     string = re.sub("”", "\"", string)
     string = re.sub("‘", "\'", string)
     string = re.sub("’", "\'", string)
-
+    string = string.replace(u'\xa0', u' ')
 
     string_parts = string.split(" ")
     non_empty = []

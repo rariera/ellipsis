@@ -17,7 +17,8 @@ from search import lookup_fragments, clean_fragment
 """
 -> If we can't figure out how to get the epub to find the .css, we can always incorporate the css of each thing directly into the .xhtml pages! (Give this a try.)
 
-
+-> See second instance in code example, an instance of a benign ellipsis sentence finding a match because the parts are too small - consider adding
+a cap to these, so matches can only be found with ~2+ words in a fragment?
 
 -> Implement the three levels of fragment instance selection: (if applicable) start and end chapter matching, (if applicable) chapter_index checking, (intra-chapter) adjacency matching.
 -> Play around with changing the level of cleaning we do to fragments => see how this affects quality control and missed quotes. (We want to err on the side of catching more, since we can
@@ -189,6 +190,8 @@ def assemble_line(arrays, instances, chapter_index, tokens, initial_line):
         print()
         return [initial_line], -1
     else:
+        print()
+        print()
         print("---")
 
 
@@ -206,6 +209,9 @@ def assemble_line(arrays, instances, chapter_index, tokens, initial_line):
     positions = (chapter, start, finish)
     print(f"TOKENS: {tokens}")
     print(f"PRE-TRIM: {final_lines}")
+    if final_lines == []:
+        print("Aborted: empty token(s).")
+        return initial_line, -1
     final_lines = trim_lines(arrays, final_lines, positions, tokens)
     print(f"POST-TRIM: {final_lines}")
     print()
@@ -226,16 +232,25 @@ def trim_lines(arrays, final_lines, locations, tokens):
     start_fragment = tokens[0]
     finish_fragment = tokens[1]
     frag_start_words = start_fragment.split(" ")
-    frag_finish_words = start_fragment.split(" ")
+    frag_finish_words = finish_fragment.split(" ")
 
     # Do start.
     complete_start_words = final_lines[0].split(" ")
     final_starting_pos, _ = get_trim_parameters(complete_start_words, frag_start_words)
     print(f"Final Starting Position: {final_starting_pos}")
-    
+
+
+    """
+    The issue here is that after we've gotten the start_pos (correctly), we use the same
+
+    The finish thing isn't correctly obtaining the finish_pos - have it play through to see what's up.
+    """
+
     final_first_words = complete_start_words[final_starting_pos:]
     final_first_line = " ".join(final_first_words)
     final_lines[0] = final_first_line
+    print(f"Final First Line: {final_first_line}")
+    print("=")
 
     complete_finish_words = final_lines[length - 1].split(" ")
     _, final_finishing_pos = get_trim_parameters(complete_finish_words, frag_finish_words)
@@ -244,12 +259,24 @@ def trim_lines(arrays, final_lines, locations, tokens):
     final_last_words = complete_finish_words[:final_finishing_pos + 1]
     final_last_line = " ".join(final_last_words)
     final_lines[length - 1] = final_last_line
+    print(f"Final Last Line: {final_last_line}")
+    print("=")
 
     return final_lines
 
+"""
+
+ISSUE!
+In cases where we're cutting the same thing for start and end, it's cutting the end one for some reason by the length of the thing.
+WE SHOULD NOT BE CUTTING FINAL LAST LINE LIKE WE ARE IN final_last_words - and I'm not sure how we're getting the values there.i
+
+See 'She would point her crooked finger at me' token for an instance of this.
+
+"""
+
+
 def get_trim_parameters(complete_words, fragment_words):
     first_case = None
-    last_case = None
 
     # Iterate over words in the first line to get start_pos.
     first_word = clean_fragment(fragment_words[0], "total")
@@ -259,27 +286,67 @@ def get_trim_parameters(complete_words, fragment_words):
         if clean_comp_word == first_word:
             if first_case == None:
                 first_case = i
-            last_case = i
             positions = compare_fragment(complete_words, fragment_words, i)
             if positions != None:
+                #print("Case 0.")
                 return positions  
 
     if first_case != None:
-        return first_case, last_case
+        #print("Case 1.")
+        return first_case, len(complete_words) - 1
     else:
+        #print("Case 2.")
         return 0, len(complete_words) - 1
 
-
+# TODO get this to skip empty strings that are just punctuation in our comparisons, in order to eliminate uneven punctuation cases.
+# Alternatively, just have an index j for the comp index and only increment it when
+# a comparison occurs between freq and comp (or if the comp string is empty).
 def compare_fragment(complete, fragment, starting_pos):
+    #print("*")
+    #print(f"Complete: {complete}")
+    #print(f"Fragment: {fragment}")
+    #print(f"Starting Pos: {starting_pos}")
     # Here, complete and fragment are the lists.
     for i, fragment_word in enumerate(fragment):
         clean_frag_word = clean_fragment(fragment_word, "total")
+
+        if len(complete) <= starting_pos + i:
+            return None
         clean_comp_word = clean_fragment(complete[starting_pos + i], "total")
+
 
         if clean_frag_word != clean_comp_word:
             return None
 
-    return starting_pos, len(fragment) - 1 + starting_pos
+    #print(f"starting_pos + len(fragment) - 1 = {starting_pos + len(fragment) - 1}")
+    #print("*")
+    """
+    # Non-functional skip empty strings code.
+    j = starting_pos
+    for i, fragment_word in enumerate(fragment):
+        clean_frag_word = clean_fragment(fragment_word, "total")
+        if clean_frag_word == "":
+            continue
+
+        word_found = False
+        while word_found == False:
+            if len(complete) <= starting_pos + j:
+                return None
+            clean_comp_word = clean_fragment(complete[starting_pos + j], "total")
+
+            if clean_comp_word == "":
+                j += 1
+            else:
+                word_found = True
+
+        if clean_frag_word != clean_comp_word:
+            return None
+    """
+
+
+
+
+    return starting_pos, starting_pos + len(fragment) - 1
 
 
 def choose_instances(start_instances, finish_instances, chapter_index):
