@@ -39,13 +39,23 @@ def lookup_fragments(fragment, arrays):
     for x, chapter in enumerate(arrays):
         for y, line in enumerate(chapter):
             # TODO Make alternate modes of comparing for different sized fragments. Diff cleaning.
-            fragment = clean_fragment(fragment, "total")
-            clean_line = clean_fragment(line, "total")
-            m = re.findall(fragment, clean_line)
-            if m == []:
-                continue
+            if (len(fragment.split(" ")) > 4):
+                fragment = clean_fragment(fragment, "total")
+                clean_line = clean_fragment(line, "total")
+                
+                m = re.findall(fragment, clean_line)
+                if m == []:
+                    continue
+                else:
+                    instances.append((x, y))
             else:
-                instances.append((x, y))
+                fragment = clean_fragment(fragment, "tags")
+                clean_line = clean_fragment(line, "tags")
+
+                if fragment not in clean_line:
+                    continue
+                else:
+                    instances.append((x, y))
 
     return instances
 
