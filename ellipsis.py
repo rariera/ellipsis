@@ -150,14 +150,20 @@ def get_fragments(line, regex):
     raw_tokens = re.split(regex, line)
     tokens = []
     for i, token in enumerate(raw_tokens):
-        m = re.search(regex, token)
-        if m:
+        if not contains_alnum(token):
             continue
+
         tokens.append(clean_fragment(token, "punc"))
     return tokens
 
 
 
+def contains_alnum(token):
+    """Check if string contains alphanumeric characters."""
+    for character in token:
+        if character.isalnum():
+            return True
+    return False
 
 def add_to_key(chapters, key):
     if chapters.get(key) == None:
@@ -199,10 +205,16 @@ def assemble_line(arrays, instances, chapter_index, tokens, initial_line):
     start = start_pos[1]
     finish = finish_pos[1]
 
-
     if start == finish:
         final_lines = [arrays[chapter][start]]
     else: 
+        # TODO Here we make a manual limit for lengths of sections, in case an instance is chosen wildly wrong.
+        # This will need to be removed for testing purposes to fix these issues.
+        """
+        if finish - start > 10:
+            start = finish - 2
+        """
+
         for line in arrays[chapter][start:finish + 1]:
             final_lines.append(line)
 
@@ -391,7 +403,10 @@ def choose_by_proximity(start_instances, finish_instances):
             # We want the option with the smallest possible difference.
             if closest == None or diff < closest:
                 closest = number
-            
+
+    if closest == None:
+        closest = target
+
     start_instances = rebuild_instances(chapter_number, [closest])
     finish_instances = rebuild_instances(chapter_number, [target])
         
