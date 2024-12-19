@@ -240,12 +240,6 @@ def trim_lines(arrays, final_lines, locations, tokens):
     print(f"Final Starting Position: {final_starting_pos}")
 
 
-    """
-    The issue here is that after we've gotten the start_pos (correctly), we use the same
-
-    The finish thing isn't correctly obtaining the finish_pos - have it play through to see what's up.
-    """
-
     final_first_words = complete_start_words[final_starting_pos:]
     final_first_line = " ".join(final_first_words)
     final_lines[0] = final_first_line
@@ -263,17 +257,6 @@ def trim_lines(arrays, final_lines, locations, tokens):
     print("=")
 
     return final_lines
-
-"""
-
-ISSUE!
-In cases where we're cutting the same thing for start and end, it's cutting the end one for some reason by the length of the thing.
-WE SHOULD NOT BE CUTTING FINAL LAST LINE LIKE WE ARE IN final_last_words - and I'm not sure how we're getting the values there.i
-
-See 'She would point her crooked finger at me' token for an instance of this.
-
-"""
-
 
 def get_trim_parameters(complete_words, fragment_words):
     first_case = None
@@ -353,9 +336,6 @@ def choose_instances(start_instances, finish_instances, chapter_index):
     start_pos = -1
     finish_pos = -1
 
-    # TODO Consider cases of multiple instances - for now, we're just choosing best case by
-    # if start and end are in the same chapter.
-
     if no_instances(start_instances) and no_instances(finish_instances):
         return None, None
     elif no_instances(start_instances):
@@ -363,10 +343,14 @@ def choose_instances(start_instances, finish_instances, chapter_index):
     elif no_instances(finish_instances):
         start_instances = find_chapter_indexes(start_instances, chapter_index)
     else:
+        # Narrow down options: must have a start and end fragment in the same chapter.
         start_instances, finish_instances = find_common_chapters(start_instances, finish_instances)
+
+        # Check (if we have a chapter index set yet) if the instances are in the correct chapter.
         start_instances = find_chapter_indexes(start_instances, chapter_index)
         finish_instances = find_chapter_indexes(finish_instances, chapter_index)
-        # TODO Proximity checking.
+
+        start_instances, finish_instances = choose_by_proximity(start_instances, finish_instances)
 
     # Now choose first index of what's left.
     if no_instances(start_instances) and no_instances(finish_instances):
@@ -383,6 +367,52 @@ def choose_instances(start_instances, finish_instances, chapter_index):
         finish_pos = finish_instances[0]
 
     return start_pos, finish_pos
+
+# TODO Change this to consider all potential end options and somehow choose best one?
+# Right now, only considering first available finishing option.
+def choose_by_proximity(start_instances, finish_instances):
+    if (no_instances(start_instances) or no_instances(finish_instances)):
+        return start_instances, finish_instances
+
+    chapter_number = start_instances[0][0]
+
+    start_options = get_line_numbers(start_instances)
+    finish_options = get_line_numbers(finish_instances)
+
+    target = finish_options[0]
+    closest = None
+
+    for number in start_options:
+        if number > target:
+            continue
+        else:
+            # Number is less than or equal to target.
+            diff = target - number
+            # We want the option with the smallest possible difference.
+            if closest == None or diff < closest:
+                closest = number
+            
+    start_instances = rebuild_instances(chapter_number, [closest])
+    finish_instances = rebuild_instances(chapter_number, [target])
+        
+    return start_instances, finish_instances
+
+
+
+def rebuild_instances(chapter, options):
+    instances = []
+    for option in options:
+        instances.append((chapter, option))
+    
+    return instances
+
+def get_line_numbers(instances):
+    options = []
+    for instance in instances:
+        options.append(instance[1])
+    
+    return options
+
 
 def no_instances(instances):
     if instances == None or instances == []:
