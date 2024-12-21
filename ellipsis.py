@@ -132,6 +132,9 @@ def do_ellipses(item, percy, soup):
         # Considering the embedded case.
         # TODO Figure out why sentence exists here and where it's going in general case?
         final_lines, given_chapter, new_prev = assemble_line(percy, instances, get_biggest_key(chapters), tokens, line, prev)
+        if final_lines == None:
+            final.append(line)
+            continue
         if given_chapter != -1:
             chapters = add_to_key(chapters, given_chapter)
         if new_prev != None:
@@ -212,7 +215,7 @@ def assemble_line(arrays, instances, chapter_index, tokens, initial_line, prev):
         # TODO: flag these with prints for error checking!!
         print(f"Not Quality: {initial_line}", end="")
         print()
-        return [initial_line], -1, None
+        return None, -1, None
     else:
         print("---")
 
@@ -255,7 +258,7 @@ def assemble_line(arrays, instances, chapter_index, tokens, initial_line, prev):
     print(f"PRE-TRIM: {final_lines}")
     if final_lines == []:
         print("Aborted: empty token(s).")
-        return initial_line, -1, None
+        return None, -1, None
     final_lines, prev_pos = trim_lines(final_lines, tokens, prev, do_prev)
     print(f"POST-TRIM: {final_lines}")
     print()
@@ -303,7 +306,7 @@ def trim_lines(final_lines, tokens, prev, use_prev=False):
     final_last_line = " ".join(final_last_words)
     final_lines[length - 1] = final_last_line
 
-    return final_lines, final_finishing_pos
+    return final_lines, final_finishing_pos + final_starting_pos
 
 def get_trim_parameters(complete_words, fragment_words):
     first_case = None
