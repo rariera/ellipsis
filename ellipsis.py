@@ -212,7 +212,7 @@ def assemble_line(arrays, instances, chapter_index, tokens, initial_line, prev):
         # TODO: flag these with prints for error checking!!
         print(f"Not Quality: {initial_line}", end="")
         print()
-        return [initial_line], -1, -1
+        return [initial_line], -1, None
     else:
         print("---")
 
@@ -227,22 +227,17 @@ def assemble_line(arrays, instances, chapter_index, tokens, initial_line, prev):
         # Add the line before for context.
         if prev == None:
             start = start - 2
-        elif chapter_index != -1:
-            # prev = [chapter, line, word]
-            if prev[0] == chapter_index:
-                start = prev[1]
-                do_prev = True
+            print("Reason: Prev is none.")
+        # prev = [chapter, line, word]
+        elif chapter == prev[0]:
+            start = prev[1]
+            do_prev = True
+        else:
+            print("Reason: Prev is from different chapter.")
 
 
     print(f"Prev: {prev}")
     print(f"USE PREV? {do_prev}")
-
-    """
-    so basically, if our prev is in this chapter, then it's a valid place to start from.
-    So we would set that as the start point, then we pass it in as normal to our trim
-    with an additional parameter for 'find the stuff after this to start'.
-    """
-
 
     if start == finish:
         final_lines = [arrays[chapter][start]]
@@ -260,7 +255,7 @@ def assemble_line(arrays, instances, chapter_index, tokens, initial_line, prev):
     print(f"PRE-TRIM: {final_lines}")
     if final_lines == []:
         print("Aborted: empty token(s).")
-        return initial_line, -1
+        return initial_line, -1, None
     final_lines, prev_pos = trim_lines(final_lines, tokens, prev, do_prev)
     print(f"POST-TRIM: {final_lines}")
     print()
@@ -284,7 +279,7 @@ def trim_lines(final_lines, tokens, prev, use_prev=False):
     complete_start_words = final_lines[0].split(" ")
     if use_prev:
         if len(complete_start_words) > prev[2] + 2:
-            final_starting_pos = prev[2]
+            final_starting_pos = prev[2] + 1
         elif len(final_lines) > 1:
             # The previous sentence had finished up that line.
             final_lines.pop(0)
