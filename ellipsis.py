@@ -94,6 +94,7 @@ def do_ellipses(item, percy, soup):
     final = []
 
     chapters = {}
+    prev = None
 
     for line in lines:
         m0 = re.search("[<]p class[=]", line)
@@ -113,10 +114,15 @@ def do_ellipses(item, percy, soup):
         tags = get_tags(line)
         sentence = clean_fragment(line, "tags")
 
+        print()
+        print()
+        print("===")
         # TODO Rejig this part - check for regex ellipsis in the parts, remove ellipses.
         # Then send the parts to lookup. We'll do cleanup upon delivery.
         tokens = get_fragments(sentence, regex)
+        print(f"Tokens: {tokens}")
         instances = get_instances(tokens, percy)
+        print(f"Instances: {instances}")
         if no_instances(instances[0]) and no_instances(instances[1]):
             print(f"Not Found: {sentence}")
             final.append(line)
@@ -125,9 +131,11 @@ def do_ellipses(item, percy, soup):
         # Note: we will only really need to pass sentence into assemble line if we are 
         # Considering the embedded case.
         # TODO Figure out why sentence exists here and where it's going in general case?
-        final_lines, given_chapter = assemble_line(percy, instances, get_biggest_key(chapters), tokens, line) 
+        final_lines, given_chapter, new_prev = assemble_line(percy, instances, get_biggest_key(chapters), tokens, line, prev)
         if given_chapter != -1:
             chapters = add_to_key(chapters, given_chapter)
+        if new_prev != None:
+            prev = new_prev
 
         # Notes for Embedded Case:
         # Let us imagine we have found the right 
@@ -150,7 +158,17 @@ def get_fragments(line, regex):
     raw_tokens = re.split(regex, line)
     tokens = []
     for i, token in enumerate(raw_tokens):
-        if not contains_alnum(token):
+        if token == "":
+            tokens.append("")
+            continue
+        elif not contains_alnum(token):
+            continue
+
+        # If there's only one word in the token, read it as empty.
+        # There's not enough to go on.
+        broken = token.split(" ")
+        if len(broken) < 2:
+            tokens.append("")
             continue
 
         tokens.append(clean_fragment(token, "punc"))
@@ -183,7 +201,7 @@ def get_biggest_key(chapters):
         else:
             return -1
 
-def assemble_line(arrays, instances, chapter_index, tokens, initial_line):
+def assemble_line(arrays, instances, chapter_index, tokens, initial_line, prev):
     final_lines = []
 
     start_instances = instances[0]
@@ -194,26 +212,45 @@ def assemble_line(arrays, instances, chapter_index, tokens, initial_line):
         # TODO: flag these with prints for error checking!!
         print(f"Not Quality: {initial_line}", end="")
         print()
-        return [initial_line], -1
+        return [initial_line], -1, -1
     else:
-        print()
-        print()
         print("---")
 
 
     chapter = start_pos[0]
     start = start_pos[1]
     finish = finish_pos[1]
+    do_prev = False
+
+    # Add context in cases where only finish_instances is given.
+    if start_instances == None and start >= 2:
+        # Add the line before for context.
+        if prev == None:
+            start = start - 2
+        elif chapter_index != -1:
+            # prev = [chapter, line, word]
+            if prev[0] == chapter_index:
+                start = prev[1]
+                do_prev = True
+
+
+    print(f"Prev: {prev}")
+    print(f"USE PREV? {do_prev}")
+
+    """
+    so basically, if our prev is in this chapter, then it's a valid place to start from.
+    So we would set that as the start point, then we pass it in as normal to our trim
+    with an additional parameter for 'find the stuff after this to start'.
+    """
+
 
     if start == finish:
         final_lines = [arrays[chapter][start]]
     else: 
         # TODO Here we make a manual limit for lengths of sections, in case an instance is chosen wildly wrong.
         # This will need to be removed for testing purposes to fix these issues.
-        """
         if finish - start > 10:
             start = finish - 2
-        """
 
         for line in arrays[chapter][start:finish + 1]:
             final_lines.append(line)
@@ -224,19 +261,16 @@ def assemble_line(arrays, instances, chapter_index, tokens, initial_line):
     if final_lines == []:
         print("Aborted: empty token(s).")
         return initial_line, -1
-    final_lines = trim_lines(arrays, final_lines, positions, tokens)
+    final_lines, prev_pos = trim_lines(final_lines, tokens, prev, do_prev)
     print(f"POST-TRIM: {final_lines}")
     print()
+    prev = [chapter, finish, prev_pos]
 
-    return final_lines, chapter
+    return final_lines, chapter, prev
 
 # TODO Handle cases where one/some of the fragments are empty.
-def trim_lines(arrays, final_lines, locations, tokens):
+def trim_lines(final_lines, tokens, prev, use_prev=False):
     length = len(final_lines) 
-
-    chapter = locations[0]
-    start = locations[1]
-    finish = locations[2]
 
     final_starting_pos = None
     final_finishing_pos = None
@@ -248,27 +282,33 @@ def trim_lines(arrays, final_lines, locations, tokens):
 
     # Do start.
     complete_start_words = final_lines[0].split(" ")
-    final_starting_pos, _ = get_trim_parameters(complete_start_words, frag_start_words)
-    print(f"Final Starting Position: {final_starting_pos}")
+    if use_prev:
+        if len(complete_start_words) > prev[2] + 2:
+            final_starting_pos = prev[2]
+        elif len(final_lines) > 1:
+            # The previous sentence had finished up that line.
+            final_lines.pop(0)
+            length = len(final_lines)
+            complete_start_words = final_lines[0].split(" ")
+            final_starting_pos = 0
+        else:
+            final_starting_pos = 0 
+    else:
+        final_starting_pos, _ = get_trim_parameters(complete_start_words, frag_start_words)
 
 
     final_first_words = complete_start_words[final_starting_pos:]
     final_first_line = " ".join(final_first_words)
     final_lines[0] = final_first_line
-    print(f"Final First Line: {final_first_line}")
-    print("=")
 
     complete_finish_words = final_lines[length - 1].split(" ")
     _, final_finishing_pos = get_trim_parameters(complete_finish_words, frag_finish_words)
-    print(f"Final Finishing Position: {final_finishing_pos}")
     
     final_last_words = complete_finish_words[:final_finishing_pos + 1]
     final_last_line = " ".join(final_last_words)
     final_lines[length - 1] = final_last_line
-    print(f"Final Last Line: {final_last_line}")
-    print("=")
 
-    return final_lines
+    return final_lines, final_finishing_pos
 
 def get_trim_parameters(complete_words, fragment_words):
     first_case = None
@@ -287,20 +327,14 @@ def get_trim_parameters(complete_words, fragment_words):
                 return positions  
 
     if first_case != None:
-        #print("Case 1.")
         return first_case, len(complete_words) - 1
     else:
-        #print("Case 2.")
         return 0, len(complete_words) - 1
 
 # TODO get this to skip empty strings that are just punctuation in our comparisons, in order to eliminate uneven punctuation cases.
 # Alternatively, just have an index j for the comp index and only increment it when
 # a comparison occurs between freq and comp (or if the comp string is empty).
 def compare_fragment(complete, fragment, starting_pos):
-    #print("*")
-    #print(f"Complete: {complete}")
-    #print(f"Fragment: {fragment}")
-    #print(f"Starting Pos: {starting_pos}")
     # Here, complete and fragment are the lists.
     for i, fragment_word in enumerate(fragment):
         clean_frag_word = clean_fragment(fragment_word, "total")
@@ -313,8 +347,6 @@ def compare_fragment(complete, fragment, starting_pos):
         if clean_frag_word != clean_comp_word:
             return None
 
-    #print(f"starting_pos + len(fragment) - 1 = {starting_pos + len(fragment) - 1}")
-    #print("*")
     """
     # Non-functional skip empty strings code.
     j = starting_pos
@@ -470,10 +502,10 @@ def get_instances(tokens, percy):
     if tokens[0] != "" and tokens[1] != "":
         start_instances = lookup_fragments(tokens[0], percy)
         finish_instances = lookup_fragments(tokens[1], percy)
-    elif tokens[0] == "":
+    elif tokens[0] == "" and tokens[1] != "":
         start_instances = None
         finish_instances = lookup_fragments(tokens[1], percy)
-    elif tokens[1] == "":
+    elif tokens[0] != "" and tokens[1] == "":
         start_instances = lookup_fragments(tokens[0], percy)
         finish_instances = None
     else:
