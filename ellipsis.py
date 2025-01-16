@@ -46,12 +46,14 @@ def main(argv):
 
     check_files(source_title, percy_title)
 
+    ellipsis_filename = get_ellipsis_filename(source_title)
+
     # source_htmls, percy are both lists
     book, source_htmls, percy = prepare_ebooks(source_title, percy_title)
 
     book, toc, spine = process_chapters(book, source_htmls, percy)
 
-    do_book_binding(book, toc, spine)
+    do_book_binding(book, toc, spine, ellipsis_filename)
 
 def check_files(source_title, percy_title):
     if not os.path.exists(source_title):
@@ -61,6 +63,41 @@ def check_files(source_title, percy_title):
     if not os.path.exists(percy_title):
         print(f"Error: arrays file {percy_title} does not exist.", file=sys.stderr)
         exit(1)
+
+def get_ellipsis_filename(path):
+    broken_path = path.split("/")
+    if len(broken_path) > 1:
+        path_dir = "/".join(broken_path[:len(broken_path) - 1]) + "/"
+    else:
+        path_dir = ""
+
+    filename = broken_path[len(broken_path) - 1]
+    filename = "ellipsis_" + filename
+    broken_filename = filename.split(".")
+    name = ".".join(broken_filename[:len(broken_filename) - 1])
+
+    num_to_add = 0
+
+    final_filename = ""
+    found = False
+    while not found:
+        if num_to_add == 0:
+            path_to_check = path_dir + name + ".epub"
+        else:
+            path_to_check = path_dir + name + "_" + str(num_to_add) + ".epub"
+        
+        if not os.path.exists(path_to_check):
+            found = True
+            if num_to_add == 0:
+                final_filename = filename
+            else:
+                final_filename = name + "_" + str(num_to_add) + ".epub"
+            
+        else:
+            num_to_add += 1
+
+
+    return final_filename
 
 def process_chapters(book, source_htmls, percy):
     toc = []
@@ -435,6 +472,10 @@ def choose_instances(start_instances, finish_instances, chapter_index):
     start_pos = -1
     finish_pos = -1
 
+    # Check (if we have a chapter index set yet) if the instances are in the correct chapter.
+    start_instances = find_chapter_indexes(start_instances, chapter_index)
+    finish_instances = find_chapter_indexes(finish_instances, chapter_index)
+
     if no_instances(start_instances) and no_instances(finish_instances):
         return None, None
     elif no_instances(start_instances):
@@ -445,10 +486,7 @@ def choose_instances(start_instances, finish_instances, chapter_index):
         # Narrow down options: must have a start and end fragment in the same chapter.
         start_instances, finish_instances = find_common_chapters(start_instances, finish_instances)
 
-        # Check (if we have a chapter index set yet) if the instances are in the correct chapter.
-        start_instances = find_chapter_indexes(start_instances, chapter_index)
-        finish_instances = find_chapter_indexes(finish_instances, chapter_index)
-
+        # Narrow our options by choosing start and finish instances by proximity.
         start_instances, finish_instances = choose_by_proximity(start_instances, finish_instances)
 
     # Now choose first index of what's left.
@@ -552,20 +590,20 @@ def find_common_chapters(start_instances, finish_instances):
 
 def get_instances(tokens, percy):
     if len(tokens) != 2:
-        return None, None
+        return [], []
 
     if tokens[0] != "" and tokens[1] != "":
         start_instances = lookup_fragments(tokens[0], percy)
         finish_instances = lookup_fragments(tokens[1], percy)
     elif tokens[0] == "" and tokens[1] != "":
-        start_instances = None
+        start_instances = []
         finish_instances = lookup_fragments(tokens[1], percy)
     elif tokens[0] != "" and tokens[1] == "":
         start_instances = lookup_fragments(tokens[0], percy)
-        finish_instances = None
+        finish_instances = []
     else:
-        start_instances = None
-        finish_instances = None
+        start_instances = []
+        finish_instances = []
 
     #print(f"SI: {start_instances}, FI: {finish_instances}")
 

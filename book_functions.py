@@ -159,7 +159,7 @@ def get_tag_action(tag):
     tokens = innards.split(" ")
     return tokens[0]
 
-def do_book_binding(book, toc, spine):
+def do_book_binding(book, toc, spine, ellipsis_filename):
     book.toc = toc
     book.spine = spine
 
@@ -173,7 +173,7 @@ def do_book_binding(book, toc, spine):
     book.add_item(nav)
     """
 
-    epub.write_epub('test.epub', book)
+    epub.write_epub(ellipsis_filename, book)
 
 
 def print_htmls(htmls):
