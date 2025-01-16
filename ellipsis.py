@@ -19,10 +19,15 @@ from search import lookup_fragments, clean_fragment
 
 -> See second instance in code example, an instance of a benign ellipsis sentence finding a match because the parts are too small - consider adding
 a cap to these, so matches can only be found with ~2+ words in a fragment?
+\-> Re. the above, add a check for if fragments are 0-2/3 long and only the start matches, don't match those.
 
--> Implement the three levels of fragment instance selection: (if applicable) start and end chapter matching, (if applicable) chapter_index checking, (intra-chapter) adjacency matching.
--> Play around with changing the level of cleaning we do to fragments => see how this affects quality control and missed quotes. (We want to err on the side of catching more, since we can
-    wittle down later.
+-> Do the processing of some of them, with no output, to get the most likely chapter, then run through from the start to get the most accurate output.
+
+-> Add a mode with -e where we will consider the embedded case as well. Alternatively, just check for embedded case for cases where the quote isn't found.
+    It's only applicable then, anyway.
+
+[!] -> Implement the three levels of fragment instance selection: (if applicable) start and end chapter matching, (if applicable) chapter_index checking,
+ (intra-chapter) adjacency matching.
 -> Figure out getting ebooklib css working.
 -> Revisit how deeply to go into tags so we don't lose whole-line markings of stuff like italics for quote lines.
 
@@ -125,6 +130,7 @@ def do_ellipses(item, percy, soup):
         print(f"Instances: {instances}")
         if no_instances(instances[0]) and no_instances(instances[1]):
             print(f"Not Found: {sentence}")
+            prev = None
             final.append(line)
             continue
 
@@ -137,8 +143,7 @@ def do_ellipses(item, percy, soup):
             continue
         if given_chapter != -1:
             chapters = add_to_key(chapters, given_chapter)
-        if new_prev != None:
-            prev = new_prev
+        prev = new_prev
 
         # Notes for Embedded Case:
         # Let us imagine we have found the right 
@@ -175,7 +180,12 @@ def get_fragments(line, regex):
             continue
 
         tokens.append(clean_fragment(token, "punc"))
-    return tokens
+
+    # TODO remove this section and instead make the proper functionality for handling more than two tokens.
+    if len(tokens) > 2:
+        return [tokens[0], tokens[len(tokens) - 1]]
+    else:
+        return tokens
 
 
 
