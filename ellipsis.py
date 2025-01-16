@@ -91,14 +91,13 @@ def copy_chapter(item, percy):
 
 def do_ellipses(item, percy, soup):
     # Given chapter soup and the percy arrays, find all ellipses lines and switch to full quotes.
-    prev_array = -1
-
     text = item.get_content().decode('utf-8')
     
     lines = parse_xhtml(text)
     final = []
 
-    chapters = {}
+    chapter = determine_chapter(lines, percy)
+
     prev = None
 
     for line in lines:
@@ -116,12 +115,17 @@ def do_ellipses(item, percy, soup):
             final.append(line)
             continue
 
+        if chapter == -1:
+            final.append(line)
+            continue
+
         tags = get_tags(line)
         sentence = clean_fragment(line, "tags")
 
         print()
         print()
         print("===")
+        print(f"Current Chapter: {chapter}")
         # TODO Rejig this part - check for regex ellipsis in the parts, remove ellipses.
         # Then send the parts to lookup. We'll do cleanup upon delivery.
         tokens = get_fragments(sentence, regex)
@@ -137,12 +141,10 @@ def do_ellipses(item, percy, soup):
         # Note: we will only really need to pass sentence into assemble line if we are 
         # Considering the embedded case.
         # TODO Figure out why sentence exists here and where it's going in general case?
-        final_lines, given_chapter, new_prev = assemble_line(percy, instances, get_biggest_key(chapters), tokens, line, prev)
+        final_lines, _, new_prev = assemble_line(percy, instances, chapter, tokens, line, prev)
         if final_lines == None:
             final.append(line)
             continue
-        if given_chapter != -1:
-            chapters = add_to_key(chapters, given_chapter)
         prev = new_prev
 
         # Notes for Embedded Case:
@@ -157,6 +159,51 @@ def do_ellipses(item, percy, soup):
     new_chapter = list_to_string(final).encode('utf-8')
 
     return new_chapter
+
+
+def determine_chapter(lines, percy):
+    # Using given quotes, determine the most likely chapter and return it.
+
+    chapters = {}
+    prev = None
+
+    for line in lines:
+        m0 = re.search("[<]p class[=]", line)
+        if m0 == None:
+            continue
+
+
+        # Check if this line contains an ellipsis.
+        regex = "[ ]?[\\[]?([.][.][.]+|…)[\\]]?[ ]?"
+        m1 = re.search(regex, line)
+        if m1 == None:
+            continue
+
+        tags = get_tags(line)
+        sentence = clean_fragment(line, "tags")
+
+        print()
+        print()
+        print("---")
+        tokens = get_fragments(sentence, regex)
+        print(f"Tokens: {tokens}")
+        instances = get_instances(tokens, percy)
+        print(f"Instances: {instances}")
+        if no_instances(instances[0]) and no_instances(instances[1]):
+            print(f"Not Found: {sentence}")
+            prev = None
+            continue
+
+        final_lines, given_chapter, new_prev = assemble_line(percy, instances, get_biggest_key(chapters), tokens, line, prev)
+        if final_lines == None:
+            continue
+        if given_chapter != -1:
+            chapters = add_to_key(chapters, given_chapter)
+        prev = new_prev
+
+    return get_biggest_key(chapters)
+
+
 
 # TODO Our fragment arrays can now contain more than two fragments. Implement this functionality
 # elsewhere.
