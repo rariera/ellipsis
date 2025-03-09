@@ -13,28 +13,28 @@ COMPLETE = 2
 
 special = ["?xml", "!DOCTYPE", "html", "head", "body", "div"]
 
-def prepare_ebooks(source_title, percy_title):
-    source_epub = epub.read_epub(source_title) # This is the reading-the-books story.
-    percy_epub = epub.read_epub(percy_title) # This is the Percy Jackson reference material.
+def prepare_ebooks(fic_filename, book_filename):
+    fic_epub = epub.read_epub(fic_filename) # This is the reading-the-books fic.
+    book_epub = epub.read_epub(book_filename) # This is the book reference material.
 
-    book = epub.EpubBook()
-    set_metadata(book, source_epub)
+    output = epub.EpubBook()
+    set_metadata(output, fic_epub)
 
-    source_htmls = source_epub.get_items_of_type(ebooklib.ITEM_DOCUMENT)
-    percy_htmls = percy_epub.get_items_of_type(ebooklib.ITEM_DOCUMENT)
+    fic_htmls = fic_epub.get_items_of_type(ebooklib.ITEM_DOCUMENT)
+    book_htmls = book_epub.get_items_of_type(ebooklib.ITEM_DOCUMENT)
 
     
-    percy = make_book_array(percy_htmls)
+    book = make_book_array(book_htmls)
 
-    return book, source_htmls, percy
+    return output, fic_htmls, book
 
 
-def set_metadata(book, source):
-    book.set_identifier(source.get_metadata('DC', 'identifier')[0][0])
-    book.set_title(source.get_metadata('DC', 'title')[0][0])
-    book.set_language('en')
+def set_metadata(output, fic):
+    output.set_identifier(fic.get_metadata('DC', 'identifier')[0][0])
+    output.set_title(fic.get_metadata('DC', 'title')[0][0])
+    output.set_language('en')
 
-    book.add_author(source.get_metadata('DC', 'creator')[0][0])
+    output.add_author(fic.get_metadata('DC', 'creator')[0][0])
 
 def get_heading(soup, name):
     for i in range(6):
@@ -159,21 +159,21 @@ def get_tag_action(tag):
     tokens = innards.split(" ")
     return tokens[0]
 
-def do_book_binding(book, toc, spine, ellipsis_filename):
-    book.toc = toc
-    book.spine = spine
+def do_book_binding(output, toc, spine, ellipsis_filename):
+    output.toc = toc
+    output.spine = spine
 
-    book.add_item(epub.EpubNcx())
-    book.add_item(epub.EpubNav())
+    output.add_item(epub.EpubNcx())
+    output.add_item(epub.EpubNav())
 
     """
     stylesheet = stylesheet_css()
-    book.add_item(stylesheet)
+    output.add_item(stylesheet)
     nav = nav_css()
-    book.add_item(nav)
+    output.add_item(nav)
     """
 
-    epub.write_epub(ellipsis_filename, book)
+    epub.write_epub(ellipsis_filename, output)
 
 
 def print_htmls(htmls):
@@ -194,8 +194,8 @@ def print_htmls(htmls):
         print('==================================')
 
 
-def print_all_items(book):
-    all_items = book.get_items()
+def print_all_items(output):
+    all_items = output.get_items()
     for item in all_items:
         print('==================================')
         print('NAME : ', item.get_name())
@@ -230,7 +230,7 @@ def stylesheet_css():
 
 
 if __name__ == "__main__":
-    source_epub = epub.read_epub("testdata/lorixjake_tlt.epub") # This is the reading-the-books story.
-    source_htmls = source_epub.get_items_of_type(ebooklib.ITEM_DOCUMENT)
-    print_htmls(source_htmls)
+    fic_epub = epub.read_epub("testdata/lorixjake_tlt.epub") # This is the reading-the-books story.
+    fic_htmls = fic_epub.get_items_of_type(ebooklib.ITEM_DOCUMENT)
+    print_htmls(fic_htmls)
 

@@ -2,6 +2,7 @@
 
 import os
 import sys
+import argparse
 import ebooklib
 from ebooklib import epub
 from bs4 import BeautifulSoup
@@ -15,14 +16,15 @@ from search import lookup_fragments, clean_fragment
 # by original text.
 
 """
--> If we can't figure out how to get the epub to find the .css, we can always incorporate the css of each thing directly into the .xhtml pages! (Give this a try.)
-
 -> See second instance in code example, an instance of a benign ellipsis sentence finding a match because the parts are too small - consider adding
 a cap to these, so matches can only be found with ~2+ words in a fragment?
 \-> Re. the above, add a check for if fragments are 0-2/3 long and only the start matches, don't match those.
 
 -> Do the processing of some of them, with no output, to get the most likely chapter, then run through from the start to get the most accurate output.
 
+-> Add a tag for works with only short fragments (where they would frequently fall into the ignored category) to alter length considerations to still
+    cover most of the breadth of fragments.
+-> Add a tag for ignoring speech marks and other extraneous punctuation, so that only alphanumeric characters and .,?! are considered.
 -> Add a mode with -e where we will consider the embedded case as well. Alternatively, just check for embedded case for cases where the quote isn't found.
     It's only applicable then, anyway.
 
@@ -33,35 +35,56 @@ a cap to these, so matches can only be found with ~2+ words in a fragment?
 
 """
 
+"""
+Options to add:
+-v - verbose, so change all print statements to go to a function that will only print to stdout if this flag is given.
+-t --trim foo, for if there's something surrounding the fragments that needs pre-trimming since it won't be in the book arrays.
+-s --short, for if most of the given fragments will be 1-3 words long - if so, we'll change the settings when processing them.
+"""
+
 
 
 def main(argv):
-    if len(argv) == 3:
-        source_title = argv[1]
-        percy_title = argv[2]
+    args = get_args()
+
+    """
+    if len(args) == 2:
+        fic_filename = argv[1]
+        book_filename = argv[2]
     else:
-        source_title = "testdata/lorixjake_tlt.epub"
-        percy_title = "testdata/tlt.epub"
+        fic_filename = "testdata/lorixjake_tlt.epub"
+        book_filename = "testdata/tlt.epub"
+    """
 
+    check_files(args.fic_filename, args.book_filename)
 
-    check_files(source_title, percy_title)
+    ellipsis_filename = get_ellipsis_filename(args.fic_filename)
 
-    ellipsis_filename = get_ellipsis_filename(source_title)
+    # fic_htmls, book_arrays are both lists
+    output, fic_htmls, book_arrays = prepare_ebooks(args.fic_filename, args.book_filename)
 
-    # source_htmls, percy are both lists
-    book, source_htmls, percy = prepare_ebooks(source_title, percy_title)
+    output, toc, spine = process_chapters(output, fic_htmls, book_arrays)
 
-    book, toc, spine = process_chapters(book, source_htmls, percy)
+    do_book_binding(output, toc, spine, ellipsis_filename)
 
-    do_book_binding(book, toc, spine, ellipsis_filename)
+def get_args():
+    parser = argparse.ArgumentParser(
+        prog="ellipsis",
+        description="Takes a reading-the-books fic and its complementary book, and generates an epub with the ellipsis quotes filled."
+    )
 
-def check_files(source_title, percy_title):
-    if not os.path.exists(source_title):
-        print(f"Error: source file {source_title} does not exist.", file=sys.stderr)
+    parser.add_argument("fic_filename")
+    parser.add_argument("book_filename")
+    args = parser.parse_args()
+    return args
+
+def check_files(fic_filename, book_filename):
+    if not os.path.exists(fic_filename):
+        print(f"Error: fic file {fic_filename} does not exist.", file=sys.stderr)
         exit(1)
 
-    if not os.path.exists(percy_title):
-        print(f"Error: arrays file {percy_title} does not exist.", file=sys.stderr)
+    if not os.path.exists(book_filename):
+        print(f"Error: book file {book_filename} does not exist.", file=sys.stderr)
         exit(1)
 
 def get_ellipsis_filename(path):
@@ -99,11 +122,11 @@ def get_ellipsis_filename(path):
 
     return final_filename
 
-def process_chapters(book, source_htmls, percy):
+def process_chapters(book, fic_htmls, book_arrays):
     toc = []
     spine = ['nav']
-    for item in source_htmls:
-        chapter = copy_chapter(item, percy)
+    for item in fic_htmls:
+        chapter = copy_chapter(item, book_arrays)
 
         book.add_item(chapter)
         toc.append(chapter)
@@ -111,12 +134,12 @@ def process_chapters(book, source_htmls, percy):
 
     return book, toc, spine
 
-def copy_chapter(item, percy):
+def copy_chapter(item, book_arrays):
     soup = BeautifulSoup(item.get_content(), 'html.parser')
 
     filename = item.get_name()
     heading = get_heading(soup, filename)
-    innards = do_ellipses(item, percy, soup)
+    innards = do_ellipses(item, book_arrays, soup)
     print(f"<<<<<<<<<<<<<<<<<<<< {heading} >>>>>>>>>>>>>>>>>>>>")
 
     chapter = epub.EpubHtml(title=heading, file_name=filename, lang='en')
@@ -126,14 +149,14 @@ def copy_chapter(item, percy):
     return chapter
 
 
-def do_ellipses(item, percy, soup):
-    # Given chapter soup and the percy arrays, find all ellipses lines and switch to full quotes.
+def do_ellipses(item, book_arrays, soup):
+    # Given chapter soup and the book_arrays arrays, find all ellipses lines and switch to full quotes.
     text = item.get_content().decode('utf-8')
     
     lines = parse_xhtml(text)
     final = []
 
-    chapter = determine_chapter(lines, percy)
+    chapter = determine_chapter(lines, book_arrays)
 
     prev = None
 
@@ -167,7 +190,7 @@ def do_ellipses(item, percy, soup):
         # Then send the parts to lookup. We'll do cleanup upon delivery.
         tokens = get_fragments(sentence, regex)
         print(f"Tokens: {tokens}")
-        instances = get_instances(tokens, percy)
+        instances = get_instances(tokens, book_arrays)
         print(f"Instances: {instances}")
         if no_instances(instances[0]) and no_instances(instances[1]):
             print(f"Not Found: {sentence}")
@@ -178,7 +201,7 @@ def do_ellipses(item, percy, soup):
         # Note: we will only really need to pass sentence into assemble line if we are 
         # Considering the embedded case.
         # TODO Figure out why sentence exists here and where it's going in general case?
-        final_lines, _, new_prev = assemble_line(percy, instances, chapter, tokens, line, prev)
+        final_lines, _, new_prev = assemble_line(book_arrays, instances, chapter, tokens, line, prev)
         if final_lines == None:
             final.append(line)
             continue
@@ -198,7 +221,7 @@ def do_ellipses(item, percy, soup):
     return new_chapter
 
 
-def determine_chapter(lines, percy):
+def determine_chapter(lines, book_arrays):
     # Using given quotes, determine the most likely chapter and return it.
 
     chapters = {}
@@ -208,7 +231,6 @@ def determine_chapter(lines, percy):
         m0 = re.search("[<]p class[=]", line)
         if m0 == None:
             continue
-
 
         # Check if this line contains an ellipsis.
         regex = "[ ]?[\\[]?([.][.][.]+|…)[\\]]?[ ]?"
@@ -223,15 +245,13 @@ def determine_chapter(lines, percy):
         print()
         print("---")
         tokens = get_fragments(sentence, regex)
-        print(f"Tokens: {tokens}")
-        instances = get_instances(tokens, percy)
-        print(f"Instances: {instances}")
+        instances = get_instances(tokens, book_arrays)
         if no_instances(instances[0]) and no_instances(instances[1]):
             print(f"Not Found: {sentence}")
             prev = None
             continue
 
-        final_lines, given_chapter, new_prev = assemble_line(percy, instances, get_biggest_key(chapters), tokens, line, prev)
+        final_lines, given_chapter, new_prev = assemble_line(book_arrays, instances, get_biggest_key(chapters), tokens, line, prev)
         if final_lines == None:
             continue
         if given_chapter != -1:
@@ -588,18 +608,18 @@ def find_common_chapters(start_instances, finish_instances):
     
     return good_starts, good_finishes
 
-def get_instances(tokens, percy):
+def get_instances(tokens, book_arrays):
     if len(tokens) != 2:
         return [], []
 
     if tokens[0] != "" and tokens[1] != "":
-        start_instances = lookup_fragments(tokens[0], percy)
-        finish_instances = lookup_fragments(tokens[1], percy)
+        start_instances = lookup_fragments(tokens[0], book_arrays)
+        finish_instances = lookup_fragments(tokens[1], book_arrays)
     elif tokens[0] == "" and tokens[1] != "":
         start_instances = []
-        finish_instances = lookup_fragments(tokens[1], percy)
+        finish_instances = lookup_fragments(tokens[1], book_arrays)
     elif tokens[0] != "" and tokens[1] == "":
-        start_instances = lookup_fragments(tokens[0], percy)
+        start_instances = lookup_fragments(tokens[0], book_arrays)
         finish_instances = []
     else:
         start_instances = []

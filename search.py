@@ -39,7 +39,7 @@ def lookup_fragments(fragment, arrays):
     for x, chapter in enumerate(arrays):
         for y, line in enumerate(chapter):
             # TODO Make alternate modes of comparing for different sized fragments. Diff cleaning.
-            if (len(fragment.split(" ")) >= 3):
+            if (len(fragment.split(" ")) > 3):
                 fragment = clean_fragment(fragment, "total")
                 clean_line = clean_fragment(line, "total")
                 
