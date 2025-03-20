@@ -38,13 +38,16 @@ a cap to these, so matches can only be found with ~2+ words in a fragment?
 """
 Options to add:
 -v - verbose, so change all print statements to go to a function that will only print to stdout if this flag is given.
+-p - ignore punctuation (anything but A-Za-z).
 -t --trim foo, for if there's something surrounding the fragments that needs pre-trimming since it won't be in the book arrays.
+    Check both trimmed and untrimmed versions when doing this option, take the one with more fragments.
+    foo = a regex string. Trim the first and last characters iff the character is in the regex provided.
 -s --short, for if most of the given fragments will be 1-3 words long - if so, we'll change the settings when processing them.
 """
 
 
 
-def main(argv):
+def main():
     args = get_args()
 
     """
@@ -665,4 +668,4 @@ def get_tags(line):
 
 
 if __name__ == "__main__":
-    main(sys.argv)
+    main()
