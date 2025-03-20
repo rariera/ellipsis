@@ -50,23 +50,14 @@ Options to add:
 def main():
     args = get_args()
 
-    """
-    if len(args) == 2:
-        fic_filename = argv[1]
-        book_filename = argv[2]
-    else:
-        fic_filename = "testdata/lorixjake_tlt.epub"
-        book_filename = "testdata/tlt.epub"
-    """
-
-    check_files(args.fic_filename, args.book_filename)
+    check_files(args)
 
     ellipsis_filename = get_ellipsis_filename(args.fic_filename)
 
     # fic_htmls, book_arrays are both lists
     output, fic_htmls, book_arrays = prepare_ebooks(args.fic_filename, args.book_filename)
 
-    output, toc, spine = process_chapters(output, fic_htmls, book_arrays)
+    output, toc, spine = process_chapters(args, output, fic_htmls, book_arrays)
 
     do_book_binding(output, toc, spine, ellipsis_filename)
 
@@ -78,16 +69,17 @@ def get_args():
 
     parser.add_argument("fic_filename")
     parser.add_argument("book_filename")
+    parser.add_argument("-v", "--verbose", help="Show internal processing.", action="store_true")
     args = parser.parse_args()
     return args
 
-def check_files(fic_filename, book_filename):
-    if not os.path.exists(fic_filename):
-        print(f"Error: fic file {fic_filename} does not exist.", file=sys.stderr)
+def check_files(args):
+    if not os.path.exists(args.fic_filename):
+        print(f"Error: fic file {args.fic_filename} does not exist.", file=sys.stderr)
         exit(1)
 
-    if not os.path.exists(book_filename):
-        print(f"Error: book file {book_filename} does not exist.", file=sys.stderr)
+    if not os.path.exists(args.book_filename):
+        print(f"Error: book file {args.book_filename} does not exist.", file=sys.stderr)
         exit(1)
 
 def get_ellipsis_filename(path):
@@ -125,11 +117,15 @@ def get_ellipsis_filename(path):
 
     return final_filename
 
-def process_chapters(book, fic_htmls, book_arrays):
+def do_print(args, string):
+    if args.verbose:
+        print(string)
+
+def process_chapters(args, book, fic_htmls, book_arrays):
     toc = []
     spine = ['nav']
     for item in fic_htmls:
-        chapter = copy_chapter(item, book_arrays)
+        chapter = copy_chapter(args, item, book_arrays)
 
         book.add_item(chapter)
         toc.append(chapter)
@@ -137,13 +133,14 @@ def process_chapters(book, fic_htmls, book_arrays):
 
     return book, toc, spine
 
-def copy_chapter(item, book_arrays):
+def copy_chapter(args, item, book_arrays):
     soup = BeautifulSoup(item.get_content(), 'html.parser')
 
     filename = item.get_name()
     heading = get_heading(soup, filename)
-    innards = do_ellipses(item, book_arrays, soup)
-    print(f"<<<<<<<<<<<<<<<<<<<< {heading} >>>>>>>>>>>>>>>>>>>>")
+    innards = do_ellipses(args, item, book_arrays, soup)
+
+    do_print(args, f"<<<<<<<<<<<<<<<<<<<< {heading} >>>>>>>>>>>>>>>>>>>>")
 
     chapter = epub.EpubHtml(title=heading, file_name=filename, lang='en')
     chapter.set_content(innards)
@@ -152,14 +149,14 @@ def copy_chapter(item, book_arrays):
     return chapter
 
 
-def do_ellipses(item, book_arrays, soup):
+def do_ellipses(args, item, book_arrays, soup):
     # Given chapter soup and the book_arrays arrays, find all ellipses lines and switch to full quotes.
     text = item.get_content().decode('utf-8')
     
     lines = parse_xhtml(text)
     final = []
 
-    chapter = determine_chapter(lines, book_arrays)
+    chapter = determine_chapter(args, lines, book_arrays)
 
     prev = None
 
@@ -185,18 +182,18 @@ def do_ellipses(item, book_arrays, soup):
         tags = get_tags(line)
         sentence = clean_fragment(line, "tags")
 
-        print()
-        print()
-        print("===")
-        print(f"Current Chapter: {chapter}")
+        do_print(args, "")
+        do_print(args, "")
+        do_print(args, "===")
+        do_print(args, f"Current Chapter: {chapter}")
         # TODO Rejig this part - check for regex ellipsis in the parts, remove ellipses.
         # Then send the parts to lookup. We'll do cleanup upon delivery.
         tokens = get_fragments(sentence, regex)
-        print(f"Tokens: {tokens}")
+        do_print(args, f"Tokens: {tokens}")
         instances = get_instances(tokens, book_arrays)
-        print(f"Instances: {instances}")
+        do_print(args, f"Instances: {instances}")
         if no_instances(instances[0]) and no_instances(instances[1]):
-            print(f"Not Found: {sentence}")
+            do_print(args, f"Not Found: {sentence}")
             prev = None
             final.append(line)
             continue
@@ -204,7 +201,7 @@ def do_ellipses(item, book_arrays, soup):
         # Note: we will only really need to pass sentence into assemble line if we are 
         # Considering the embedded case.
         # TODO Figure out why sentence exists here and where it's going in general case?
-        final_lines, _, new_prev = assemble_line(book_arrays, instances, chapter, tokens, line, prev)
+        final_lines, _, new_prev = assemble_line(args, book_arrays, instances, chapter, tokens, line, prev)
         if final_lines == None:
             final.append(line)
             continue
@@ -224,7 +221,7 @@ def do_ellipses(item, book_arrays, soup):
     return new_chapter
 
 
-def determine_chapter(lines, book_arrays):
+def determine_chapter(args, lines, book_arrays):
     # Using given quotes, determine the most likely chapter and return it.
 
     chapters = {}
@@ -244,17 +241,17 @@ def determine_chapter(lines, book_arrays):
         tags = get_tags(line)
         sentence = clean_fragment(line, "tags")
 
-        print()
-        print()
-        print("---")
+        do_print(args, "")
+        do_print(args, "")
+        do_print(args, "---")
         tokens = get_fragments(sentence, regex)
         instances = get_instances(tokens, book_arrays)
         if no_instances(instances[0]) and no_instances(instances[1]):
-            print(f"Not Found: {sentence}")
+            do_print(args, f"Not Found: {sentence}")
             prev = None
             continue
 
-        final_lines, given_chapter, new_prev = assemble_line(book_arrays, instances, get_biggest_key(chapters), tokens, line, prev)
+        final_lines, given_chapter, new_prev = assemble_line(args, book_arrays, instances, get_biggest_key(chapters), tokens, line, prev)
         if final_lines == None:
             continue
         if given_chapter != -1:
@@ -321,7 +318,7 @@ def get_biggest_key(chapters):
         else:
             return -1
 
-def assemble_line(arrays, instances, chapter_index, tokens, initial_line, prev):
+def assemble_line(args, arrays, instances, chapter_index, tokens, initial_line, prev):
     final_lines = []
 
     start_instances = instances[0]
@@ -329,12 +326,11 @@ def assemble_line(arrays, instances, chapter_index, tokens, initial_line, prev):
         
     start_pos, finish_pos = choose_instances(start_instances, finish_instances, chapter_index)
     if start_pos == None or finish_pos == None:
-        # TODO: flag these with prints for error checking!!
-        print(f"Not Quality: {initial_line}", end="")
-        print()
+        do_print(args, f"Not Quality: {initial_line}", end="")
+        do_print(args, )
         return None, -1, None
     else:
-        print("---")
+        do_print(args, "---")
 
 
     chapter = start_pos[0]
@@ -347,17 +343,17 @@ def assemble_line(arrays, instances, chapter_index, tokens, initial_line, prev):
         # Add the line before for context.
         if prev == None:
             start = start - 2
-            print("Reason: Prev is none.")
+            do_print(args, "Reason: Prev is none.")
         # prev = [chapter, line, word]
         elif chapter == prev[0]:
             start = prev[1]
             do_prev = True
         else:
-            print("Reason: Prev is from different chapter.")
+            do_print(args, "Reason: Prev is from different chapter.")
 
 
-    print(f"Prev: {prev}")
-    print(f"USE PREV? {do_prev}")
+    do_print(args, f"Prev: {prev}")
+    do_print(args, f"USE PREV? {do_prev}")
 
     if start == finish:
         final_lines = [arrays[chapter][start]]
@@ -371,14 +367,14 @@ def assemble_line(arrays, instances, chapter_index, tokens, initial_line, prev):
             final_lines.append(line)
 
     positions = (chapter, start, finish)
-    print(f"TOKENS: {tokens}")
-    print(f"PRE-TRIM: {final_lines}")
+    do_print(args, f"TOKENS: {tokens}")
+    do_print(args, f"PRE-TRIM: {final_lines}")
     if final_lines == []:
-        print("Aborted: empty token(s).")
+        do_print(args, "Aborted: empty token(s).")
         return None, -1, None
     final_lines, prev_pos = trim_lines(final_lines, tokens, prev, do_prev)
-    print(f"POST-TRIM: {final_lines}")
-    print()
+    do_print(args, f"POST-TRIM: {final_lines}")
+    do_print(args, "")
     prev = [chapter, finish, prev_pos]
 
     return final_lines, chapter, prev
@@ -438,7 +434,6 @@ def get_trim_parameters(complete_words, fragment_words):
                 first_case = i
             positions = compare_fragment(complete_words, fragment_words, i)
             if positions != None:
-                #print("Case 0.")
                 return positions  
 
     if first_case != None:
@@ -627,8 +622,6 @@ def get_instances(tokens, book_arrays):
     else:
         start_instances = []
         finish_instances = []
-
-    #print(f"SI: {start_instances}, FI: {finish_instances}")
 
     return start_instances, finish_instances
 
