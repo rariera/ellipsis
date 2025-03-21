@@ -24,24 +24,15 @@ def make_book_array(htmls):
     return arrays
         
 
-def print_ten(chapter):
-    count = 0
-    for item in chapter:
-        if count > 10:
-            break
-
-        print(f"item: {item}.")
-        count += 1
-
-def lookup_fragments(fragment, arrays):
+def lookup_fragments(args, fragment, arrays):
     # instances = [ (chap, line) tuples for all matches]
     instances = []
     for x, chapter in enumerate(arrays):
         for y, line in enumerate(chapter):
             # TODO Make alternate modes of comparing for different sized fragments. Diff cleaning.
             if (len(fragment.split(" ")) > 3):
-                fragment = clean_fragment(fragment, "total")
-                clean_line = clean_fragment(line, "total")
+                fragment = clean_fragment(args, fragment, ["total"])
+                clean_line = clean_fragment(args, line, ["total"])
                 
                 m = re.findall(fragment, clean_line)
                 if m == []:
@@ -49,8 +40,8 @@ def lookup_fragments(fragment, arrays):
                 else:
                     instances.append((x, y))
             else:
-                fragment = clean_fragment(fragment, "tags")
-                clean_line = clean_fragment(line, "tags")
+                fragment = clean_fragment(args, fragment, ["tags"])
+                clean_line = clean_fragment(args, line, ["tags"])
 
                 if fragment not in clean_line:
                     continue
@@ -59,13 +50,12 @@ def lookup_fragments(fragment, arrays):
 
     return instances
 
-# mode: "total" = clean completely, tags = remove tags and fix punc, punc = just fix punctuation.
-def clean_fragment(line, mode):
-    if mode != "punc":
-        string = re.sub("[<][^<>]+[>]", "", line)
+# mode: "total" = clean completely, tags = remove tags and fix punc, punc = keep punctuation
+def clean_fragment(args, line, modelist):
+    string = line
+    if "tags" in modelist:
+        string = re.sub("[<][^<>]+[>]", "", string)
         string = re.sub("\n", "", string)
-    else:
-        string = line
 
     # TODO Add substitutions for stuff we want to streamline for checking purposes: e.g. "", '', etc? Look through a book to see.
     string = re.sub("“", "\"", string)
@@ -83,38 +73,32 @@ def clean_fragment(line, mode):
     string = " ".join(non_empty)
 
 
-    if mode == "total":
-        # Send to lower.
-        string = string.lower()
-
+    if "total" in modelist or (args.punctuation and "punc" not in modelist):
         # Use re.findall() to split into tokens of just [A-Za-z0-9], stripping out punctuation.
         tokens = []
         for letter in string:
             if letter.isalnum() or letter == " ":
                 tokens.append(letter)
+            if "total" not in modelist and letter in ",.?!":
+                tokens.append(letter)
 
         string = "".join(tokens)
-        string = string.strip()
-        words = string.split(" ")
+    
+    if "total" in modelist:
+        string = string.lower()
+        
+    # Remove any trailing whitespacefrom either end.    
+    string = string.strip()
 
-
-        # String back together. ;)
-        string = " ".join(words)
-        string = re.sub("[ ]+", " ", string)
+    # Remove any extra whitespace.
+    words = string.split(" ")
+    string = " ".join(words)
+    string = re.sub("[ ]+", " ", string)
 
 
     return string
 
-
 # Swap unwanted regex1 for equivalent regex2.
 def substitute(line, regex1, regex2):
     return re.sub(regex1, regex2, line)
-
-if __name__ == "__main__":
-    thief = epub.read_epub(title)
-    htmls = thief.get_items_of_type(ebooklib.ITEM_DOCUMENT)
-    arrays = make_book_array(htmls)
-
-    fragment = "why I was too lazy to study for spelling tests"
-    lookup_fragments(arrays, fragment)
 

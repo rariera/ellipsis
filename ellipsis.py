@@ -37,7 +37,6 @@ a cap to these, so matches can only be found with ~2+ words in a fragment?
 
 """
 Options to add:
--v - verbose, so change all print statements to go to a function that will only print to stdout if this flag is given.
 -p - ignore punctuation (anything but A-Za-z).
 -t --trim foo, for if there's something surrounding the fragments that needs pre-trimming since it won't be in the book arrays.
     Check both trimmed and untrimmed versions when doing this option, take the one with more fragments.
@@ -70,6 +69,7 @@ def get_args():
     parser.add_argument("fic_filename")
     parser.add_argument("book_filename")
     parser.add_argument("-v", "--verbose", help="Show internal processing.", action="store_true")
+    parser.add_argument("-p", "--punctuation", help="Ignore punctuation in fragment comparisons.", action="store_true")
     args = parser.parse_args()
     return args
 
@@ -163,7 +163,7 @@ def do_ellipses(args, item, book_arrays, soup):
     for line in lines:
         m0 = re.search("[<]p class[=]", line)
         if m0 == None:
-            cleaned = clean_fragment(line, "punc")
+            cleaned = clean_fragment(args, line, ["punc"])
             final.append(cleaned)
             continue
 
@@ -180,7 +180,7 @@ def do_ellipses(args, item, book_arrays, soup):
             continue
 
         tags = get_tags(line)
-        sentence = clean_fragment(line, "tags")
+        sentence = clean_fragment(args, line, ["punc", "tags"])
 
         do_print(args, "")
         do_print(args, "")
@@ -188,9 +188,9 @@ def do_ellipses(args, item, book_arrays, soup):
         do_print(args, f"Current Chapter: {chapter}")
         # TODO Rejig this part - check for regex ellipsis in the parts, remove ellipses.
         # Then send the parts to lookup. We'll do cleanup upon delivery.
-        tokens = get_fragments(sentence, regex)
+        tokens = get_fragments(args, sentence, regex)
         do_print(args, f"Tokens: {tokens}")
-        instances = get_instances(tokens, book_arrays)
+        instances = get_instances(args, tokens, book_arrays)
         do_print(args, f"Instances: {instances}")
         if no_instances(instances[0]) and no_instances(instances[1]):
             do_print(args, f"Not Found: {sentence}")
@@ -239,19 +239,19 @@ def determine_chapter(args, lines, book_arrays):
             continue
 
         tags = get_tags(line)
-        sentence = clean_fragment(line, "tags")
+        sentence = clean_fragment(args, line, ["punc", "tags"])
 
         do_print(args, "")
         do_print(args, "")
         do_print(args, "---")
-        tokens = get_fragments(sentence, regex)
-        instances = get_instances(tokens, book_arrays)
+        tokens = get_fragments(args, sentence, regex)
+        instances = get_instances(args, tokens, book_arrays)
         if no_instances(instances[0]) and no_instances(instances[1]):
             do_print(args, f"Not Found: {sentence}")
             prev = None
             continue
 
-        final_lines, given_chapter, new_prev = assemble_line(args, book_arrays, instances, get_biggest_key(chapters), tokens, line, prev)
+        final_lines, given_chapter, new_prev = assemble_line(args, book_arrays, instances, get_biggest_key(chapters), tokens, sentence, prev)
         if final_lines == None:
             continue
         if given_chapter != -1:
@@ -264,10 +264,10 @@ def determine_chapter(args, lines, book_arrays):
 
 # TODO Our fragment arrays can now contain more than two fragments. Implement this functionality
 # elsewhere.
-def get_fragments(line, regex):
+def get_fragments(args, sentence, regex):
     """Do basic line cleaning, split into fragments by regex."""
     
-    raw_tokens = re.split(regex, line)
+    raw_tokens = re.split(regex, sentence)
     tokens = []
     for i, token in enumerate(raw_tokens):
         if token == "":
@@ -283,7 +283,7 @@ def get_fragments(line, regex):
             tokens.append("")
             continue
 
-        tokens.append(clean_fragment(token, "punc"))
+        tokens.append(clean_fragment(args, token, ["punc"]))
 
     # TODO remove this section and instead make the proper functionality for handling more than two tokens.
     if len(tokens) > 2:
@@ -326,8 +326,8 @@ def assemble_line(args, arrays, instances, chapter_index, tokens, initial_line, 
         
     start_pos, finish_pos = choose_instances(start_instances, finish_instances, chapter_index)
     if start_pos == None or finish_pos == None:
-        do_print(args, f"Not Quality: {initial_line}", end="")
-        do_print(args, )
+        do_print(args, f"Not Quality: {initial_line}")
+        do_print(args, "")
         return None, -1, None
     else:
         do_print(args, "---")
@@ -372,7 +372,7 @@ def assemble_line(args, arrays, instances, chapter_index, tokens, initial_line, 
     if final_lines == []:
         do_print(args, "Aborted: empty token(s).")
         return None, -1, None
-    final_lines, prev_pos = trim_lines(final_lines, tokens, prev, do_prev)
+    final_lines, prev_pos = trim_lines(args, final_lines, tokens, prev, do_prev)
     do_print(args, f"POST-TRIM: {final_lines}")
     do_print(args, "")
     prev = [chapter, finish, prev_pos]
@@ -380,7 +380,7 @@ def assemble_line(args, arrays, instances, chapter_index, tokens, initial_line, 
     return final_lines, chapter, prev
 
 # TODO Handle cases where one/some of the fragments are empty.
-def trim_lines(final_lines, tokens, prev, use_prev=False):
+def trim_lines(args, final_lines, tokens, prev, use_prev=False):
     length = len(final_lines) 
 
     final_starting_pos = None
@@ -405,7 +405,7 @@ def trim_lines(final_lines, tokens, prev, use_prev=False):
         else:
             final_starting_pos = 0 
     else:
-        final_starting_pos, _ = get_trim_parameters(complete_start_words, frag_start_words)
+        final_starting_pos, _ = get_trim_parameters(args, complete_start_words, frag_start_words)
 
 
     final_first_words = complete_start_words[final_starting_pos:]
@@ -413,7 +413,7 @@ def trim_lines(final_lines, tokens, prev, use_prev=False):
     final_lines[0] = final_first_line
 
     complete_finish_words = final_lines[length - 1].split(" ")
-    _, final_finishing_pos = get_trim_parameters(complete_finish_words, frag_finish_words)
+    _, final_finishing_pos = get_trim_parameters(args, complete_finish_words, frag_finish_words)
     
     final_last_words = complete_finish_words[:final_finishing_pos + 1]
     final_last_line = " ".join(final_last_words)
@@ -421,18 +421,18 @@ def trim_lines(final_lines, tokens, prev, use_prev=False):
 
     return final_lines, final_finishing_pos + final_starting_pos
 
-def get_trim_parameters(complete_words, fragment_words):
+def get_trim_parameters(args, complete_words, fragment_words):
     first_case = None
 
     # Iterate over words in the first line to get start_pos.
-    first_word = clean_fragment(fragment_words[0], "total")
+    first_word = clean_fragment(args, fragment_words[0], ["total"])
     for i, complete_word in enumerate(complete_words):
-        clean_comp_word = clean_fragment(complete_word, "total")
+        clean_comp_word = clean_fragment(args, complete_word, ["total"])
         
         if clean_comp_word == first_word:
             if first_case == None:
                 first_case = i
-            positions = compare_fragment(complete_words, fragment_words, i)
+            positions = compare_fragment(args, complete_words, fragment_words, i)
             if positions != None:
                 return positions  
 
@@ -444,14 +444,14 @@ def get_trim_parameters(complete_words, fragment_words):
 # TODO get this to skip empty strings that are just punctuation in our comparisons, in order to eliminate uneven punctuation cases.
 # Alternatively, just have an index j for the comp index and only increment it when
 # a comparison occurs between freq and comp (or if the comp string is empty).
-def compare_fragment(complete, fragment, starting_pos):
+def compare_fragment(args, complete, fragment, starting_pos):
     # Here, complete and fragment are the lists.
     for i, fragment_word in enumerate(fragment):
-        clean_frag_word = clean_fragment(fragment_word, "total")
+        clean_frag_word = clean_fragment(args, fragment_word, ["total"])
 
         if len(complete) <= starting_pos + i:
             return None
-        clean_comp_word = clean_fragment(complete[starting_pos + i], "total")
+        clean_comp_word = clean_fragment(args, complete[starting_pos + i], ["total"])
 
 
         if clean_frag_word != clean_comp_word:
@@ -461,7 +461,7 @@ def compare_fragment(complete, fragment, starting_pos):
     # Non-functional skip empty strings code.
     j = starting_pos
     for i, fragment_word in enumerate(fragment):
-        clean_frag_word = clean_fragment(fragment_word, "total")
+        clean_frag_word = clean_fragment(args, fragment_word, ["total"])
         if clean_frag_word == "":
             continue
 
@@ -469,7 +469,7 @@ def compare_fragment(complete, fragment, starting_pos):
         while word_found == False:
             if len(complete) <= starting_pos + j:
                 return None
-            clean_comp_word = clean_fragment(complete[starting_pos + j], "total")
+            clean_comp_word = clean_fragment(args, complete[starting_pos + j], ["total"])
 
             if clean_comp_word == "":
                 j += 1
@@ -606,18 +606,18 @@ def find_common_chapters(start_instances, finish_instances):
     
     return good_starts, good_finishes
 
-def get_instances(tokens, book_arrays):
+def get_instances(args, tokens, book_arrays):
     if len(tokens) != 2:
         return [], []
 
     if tokens[0] != "" and tokens[1] != "":
-        start_instances = lookup_fragments(tokens[0], book_arrays)
-        finish_instances = lookup_fragments(tokens[1], book_arrays)
+        start_instances = lookup_fragments(args, tokens[0], book_arrays)
+        finish_instances = lookup_fragments(args, tokens[1], book_arrays)
     elif tokens[0] == "" and tokens[1] != "":
         start_instances = []
-        finish_instances = lookup_fragments(tokens[1], book_arrays)
+        finish_instances = lookup_fragments(args, tokens[1], book_arrays)
     elif tokens[0] != "" and tokens[1] == "":
-        start_instances = lookup_fragments(tokens[0], book_arrays)
+        start_instances = lookup_fragments(args, tokens[0], book_arrays)
         finish_instances = []
     else:
         start_instances = []
