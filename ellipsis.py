@@ -16,6 +16,9 @@ from search import lookup_fragments, clean_fragment
 # by original text.
 
 """
+
+TODO can we pass to trim whether start or end instances were found? If start instances not found, we shouldn't trim front. Same for end.
+
 -> See second instance in code example, an instance of a benign ellipsis sentence finding a match because the parts are too small - consider adding
 a cap to these, so matches can only be found with ~2+ words in a fragment?
 \-> Re. the above, add a check for if fragments are 0-2/3 long and only the start matches, don't match those.
@@ -34,6 +37,7 @@ a cap to these, so matches can only be found with ~2+ words in a fragment?
 -> Revisit how deeply to go into tags so we don't lose whole-line markings of stuff like italics for quote lines.
 
 """
+
 
 """
 Options to add:
@@ -238,13 +242,13 @@ def determine_chapter(args, lines, book_arrays):
         if m1 == None:
             continue
 
-        tags = get_tags(line)
         sentence = clean_fragment(args, line, ["punc", "tags"])
 
         do_print(args, "")
         do_print(args, "")
         do_print(args, "---")
         tokens = get_fragments(args, sentence, regex)
+
         instances = get_instances(args, tokens, book_arrays)
         if no_instances(instances[0]) and no_instances(instances[1]):
             do_print(args, f"Not Found: {sentence}")
@@ -323,8 +327,8 @@ def assemble_line(args, arrays, instances, chapter_index, tokens, initial_line, 
 
     start_instances = instances[0]
     finish_instances = instances[1]
-        
-    start_pos, finish_pos = choose_instances(start_instances, finish_instances, chapter_index)
+
+    start_pos, finish_pos = choose_instances(start_instances, finish_instances, chapter_index, prev)
     if start_pos == None or finish_pos == None:
         do_print(args, f"Not Quality: {initial_line}")
         do_print(args, "")
@@ -338,18 +342,18 @@ def assemble_line(args, arrays, instances, chapter_index, tokens, initial_line, 
     finish = finish_pos[1]
     do_prev = False
 
-    # Add context in cases where only finish_instances is given.
+    # Add context in cases where only finish_instances is given and the position of the quote isn't right at the start of the chapter.
     if start_instances == None and start >= 2:
         # Add the line before for context.
         if prev == None:
             start = start - 2
             do_print(args, "Reason: Prev is none.")
         # prev = [chapter, line, word]
-        elif chapter == prev[0]:
+        elif chapter != prev[0]:
+            do_print(args, "Reason: Prev is from different chapter.")
+        else:
             start = prev[1]
             do_prev = True
-        else:
-            do_print(args, "Reason: Prev is from different chapter.")
 
 
     do_print(args, f"Prev: {prev}")
@@ -372,15 +376,17 @@ def assemble_line(args, arrays, instances, chapter_index, tokens, initial_line, 
     if final_lines == []:
         do_print(args, "Aborted: empty token(s).")
         return None, -1, None
-    final_lines, prev_pos = trim_lines(args, final_lines, tokens, prev, do_prev)
+    final_lines, prev_pos = trim_lines(args, final_lines, tokens, instances, prev, do_prev)
     do_print(args, f"POST-TRIM: {final_lines}")
     do_print(args, "")
     prev = [chapter, finish, prev_pos]
 
     return final_lines, chapter, prev
 
+# TODO Figure out and document the logic of this section? I'm a tad confused.
 # TODO Handle cases where one/some of the fragments are empty.
-def trim_lines(args, final_lines, tokens, prev, use_prev=False):
+def trim_lines(args, final_lines, tokens, instances, prev, use_prev):
+    print(f"prev: {use_prev}")
     length = len(final_lines) 
 
     final_starting_pos = None
@@ -393,6 +399,7 @@ def trim_lines(args, final_lines, tokens, prev, use_prev=False):
 
     # Do start.
     complete_start_words = final_lines[0].split(" ")
+    # Use prev in cases where start is not given.
     if use_prev:
         if len(complete_start_words) > prev[2] + 2:
             final_starting_pos = prev[2] + 1
@@ -405,7 +412,13 @@ def trim_lines(args, final_lines, tokens, prev, use_prev=False):
         else:
             final_starting_pos = 0 
     else:
-        final_starting_pos, _ = get_trim_parameters(args, complete_start_words, frag_start_words)
+        print(f"Instances at trim: {instances}")
+        if no_instances(instances[0]):
+            print("YEAHHHHH!")
+            final_starting_pos = 0
+        else:
+            print("We'll trim that a tad!")
+            final_starting_pos, _ = get_trim_parameters(args, complete_start_words, frag_start_words)
 
 
     final_first_words = complete_start_words[final_starting_pos:]
@@ -413,7 +426,10 @@ def trim_lines(args, final_lines, tokens, prev, use_prev=False):
     final_lines[0] = final_first_line
 
     complete_finish_words = final_lines[length - 1].split(" ")
-    _, final_finishing_pos = get_trim_parameters(args, complete_finish_words, frag_finish_words)
+    if no_instances(instances[1]):
+        final_finishing_pos = len(complete_finish_words) - 1
+    else:
+        _, final_finishing_pos = get_trim_parameters(args, complete_finish_words, frag_finish_words)
     
     final_last_words = complete_finish_words[:final_finishing_pos + 1]
     final_last_line = " ".join(final_last_words)
@@ -486,11 +502,11 @@ def compare_fragment(args, complete, fragment, starting_pos):
     return starting_pos, starting_pos + len(fragment) - 1
 
 
-def choose_instances(start_instances, finish_instances, chapter_index):
+def choose_instances(start_instances, finish_instances, chapter_index, prev):
     start_pos = -1
     finish_pos = -1
 
-    # Check (if we have a chapter index set yet) if the instances are in the correct chapter.
+    # Check if the instances are in the correct chapter.
     start_instances = find_chapter_indexes(start_instances, chapter_index)
     finish_instances = find_chapter_indexes(finish_instances, chapter_index)
 
@@ -498,6 +514,7 @@ def choose_instances(start_instances, finish_instances, chapter_index):
         return None, None
     elif no_instances(start_instances):
         finish_instances = find_chapter_indexes(finish_instances, chapter_index)
+        start_instances, finish_instances = choose_by_prev(start_instances, finish_instances, chapter_index, prev)
     elif no_instances(finish_instances):
         start_instances = find_chapter_indexes(start_instances, chapter_index)
     else:
@@ -506,6 +523,8 @@ def choose_instances(start_instances, finish_instances, chapter_index):
 
         # Narrow our options by choosing start and finish instances by proximity.
         start_instances, finish_instances = choose_by_proximity(start_instances, finish_instances)
+
+        start_instances, finish_instances = choose_by_prev(start_instances, finish_instances, chapter_index, prev)
 
     # Now choose first index of what's left.
     if no_instances(start_instances) and no_instances(finish_instances):
@@ -523,6 +542,65 @@ def choose_instances(start_instances, finish_instances, chapter_index):
 
     return start_pos, finish_pos
 
+def choose_by_prev(start_instances, finish_instances, chapter_index, prev):
+    # Check prev validity.
+    if prev == None or chapter_index != prev[0]:
+        return start_instances, finish_instances
+    
+    # So prev and start/finish instances are all in the same chapter, so we can disregard that.
+    if len(start_instances) > 0:
+        chapter_number = start_instances[0][0]
+    else:
+        chapter_number = finish_instances[0][0]
+
+    start_options = get_line_numbers(start_instances)
+    finish_options = get_line_numbers(finish_instances)
+
+    if len(start_options) > 0:
+        # Choose the closest start_instance to prev.
+        start_index = find_closest_number(prev[1], start_options)
+        if start_index == None:
+            return start_instances, finish_instances
+        
+        start_instances = rebuild_instances(chapter_number, [start_index])
+
+        # If there is a start instance, choose the closest finish_instance to start.
+        finish_index = find_closest_number(start_index, finish_options)
+        if finish_index == None:
+            return start_instances, finish_instances
+        else:
+            finish_instances = rebuild_instances(chapter_number, [finish_index])
+            return start_instances, finish_instances
+    else:
+        # If not, choose the closest finish_instance to prev.
+        finish_index = find_closest_number(prev[1], finish_options)
+        if finish_index == None:
+            return start_instances, finish_instances
+        else:
+            finish_instances = rebuild_instances(chapter_number, [finish_index])
+            return start_instances, finish_instances
+
+
+
+
+def find_closest_number(target, options):
+    """Find the closest number from the list options that is higher than target."""
+    closest = None
+    closest_diff = None
+
+    for number in options:
+        if number < target:
+            continue
+        else:
+            # Number is greater than or equal to target.
+            diff = number - target
+            # We want the option with the smallest possible difference.
+            if closest == None or diff < closest_diff:
+                closest = number
+                closest_diff = diff
+
+    return closest
+
 # TODO Change this to consider all potential end options and somehow choose best one?
 # Right now, only considering first available finishing option.
 def choose_by_proximity(start_instances, finish_instances):
@@ -536,6 +614,7 @@ def choose_by_proximity(start_instances, finish_instances):
 
     target = finish_options[0]
     closest = None
+    closest_diff = None
 
     for number in start_options:
         if number > target:
@@ -544,8 +623,9 @@ def choose_by_proximity(start_instances, finish_instances):
             # Number is less than or equal to target.
             diff = target - number
             # We want the option with the smallest possible difference.
-            if closest == None or diff < closest:
+            if closest == None or diff < closest_diff:
                 closest = number
+                closest_diff = diff
 
     if closest == None:
         closest = target
