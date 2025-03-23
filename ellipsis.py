@@ -329,21 +329,30 @@ def assemble_line(args, arrays, instances, chapter_index, tokens, initial_line, 
     finish_instances = instances[1]
 
     start_pos, finish_pos = choose_instances(start_instances, finish_instances, chapter_index, prev)
-    if start_pos == None or finish_pos == None:
+    if start_pos == None and finish_pos == None:
         do_print(args, f"Not Quality: {initial_line}")
         do_print(args, "")
         return None, -1, None
     else:
         do_print(args, "---")
 
+    if start_pos == None:
+        chapter = finish_pos[0]
+        start = finish_pos[1]
+        finish = finish_pos[1]
+    elif finish_pos == None: 
+        chapter = start_pos[0]
+        start = start_pos[1]
+        finish = start_pos[1]
+    else:
+        chapter = start_pos[0]
+        start = start_pos[1]
+        finish = finish_pos[1]
 
-    chapter = start_pos[0]
-    start = start_pos[1]
-    finish = finish_pos[1]
     do_prev = False
 
     # Add context in cases where only finish_instances is given and the position of the quote isn't right at the start of the chapter.
-    if start_instances == None and start >= 2:
+    if start_pos == None and start >= 2:
         # Add the line before for context.
         if prev == None:
             start = start - 2
@@ -357,7 +366,6 @@ def assemble_line(args, arrays, instances, chapter_index, tokens, initial_line, 
 
 
     do_print(args, f"Prev: {prev}")
-    do_print(args, f"USE PREV? {do_prev}")
 
     if start == finish:
         final_lines = [arrays[chapter][start]]
@@ -376,17 +384,17 @@ def assemble_line(args, arrays, instances, chapter_index, tokens, initial_line, 
     if final_lines == []:
         do_print(args, "Aborted: empty token(s).")
         return None, -1, None
-    final_lines, prev_pos = trim_lines(args, final_lines, tokens, instances, prev, do_prev)
+    final_lines, prev_pos = trim_lines(args, final_lines, tokens, [start_pos, finish_pos], prev, do_prev)
     do_print(args, f"POST-TRIM: {final_lines}")
     do_print(args, "")
     prev = [chapter, finish, prev_pos]
 
     return final_lines, chapter, prev
 
-# TODO Figure out and document the logic of this section? I'm a tad confused.
 # TODO Handle cases where one/some of the fragments are empty.
-def trim_lines(args, final_lines, tokens, instances, prev, use_prev):
-    print(f"prev: {use_prev}")
+def trim_lines(args, final_lines, tokens, positions, prev, use_prev):
+    do_print(args, f"Start Pos: {positions[0]}.")
+    do_print(args, f"Finish Pos: {positions[1]}.")
     length = len(final_lines) 
 
     final_starting_pos = None
@@ -412,12 +420,9 @@ def trim_lines(args, final_lines, tokens, instances, prev, use_prev):
         else:
             final_starting_pos = 0 
     else:
-        print(f"Instances at trim: {instances}")
-        if no_instances(instances[0]):
-            print("YEAHHHHH!")
+        if positions[0] == None:
             final_starting_pos = 0
         else:
-            print("We'll trim that a tad!")
             final_starting_pos, _ = get_trim_parameters(args, complete_start_words, frag_start_words)
 
 
@@ -426,7 +431,7 @@ def trim_lines(args, final_lines, tokens, instances, prev, use_prev):
     final_lines[0] = final_first_line
 
     complete_finish_words = final_lines[length - 1].split(" ")
-    if no_instances(instances[1]):
+    if positions[1] == None:
         final_finishing_pos = len(complete_finish_words) - 1
     else:
         _, final_finishing_pos = get_trim_parameters(args, complete_finish_words, frag_finish_words)
@@ -441,9 +446,9 @@ def get_trim_parameters(args, complete_words, fragment_words):
     first_case = None
 
     # Iterate over words in the first line to get start_pos.
-    first_word = clean_fragment(args, fragment_words[0], ["total"])
+    first_word = clean_fragment(args, fragment_words[0], ["case"])
     for i, complete_word in enumerate(complete_words):
-        clean_comp_word = clean_fragment(args, complete_word, ["total"])
+        clean_comp_word = clean_fragment(args, complete_word, ["case"])
         
         if clean_comp_word == first_word:
             if first_case == None:
@@ -463,11 +468,11 @@ def get_trim_parameters(args, complete_words, fragment_words):
 def compare_fragment(args, complete, fragment, starting_pos):
     # Here, complete and fragment are the lists.
     for i, fragment_word in enumerate(fragment):
-        clean_frag_word = clean_fragment(args, fragment_word, ["total"])
+        clean_frag_word = clean_fragment(args, fragment_word, ["case"])
 
         if len(complete) <= starting_pos + i:
             return None
-        clean_comp_word = clean_fragment(args, complete[starting_pos + i], ["total"])
+        clean_comp_word = clean_fragment(args, complete[starting_pos + i], ["case"])
 
 
         if clean_frag_word != clean_comp_word:
@@ -529,13 +534,13 @@ def choose_instances(start_instances, finish_instances, chapter_index, prev):
     # Now choose first index of what's left.
     if no_instances(start_instances) and no_instances(finish_instances):
         return None, None
-    if no_instances(start_instances):
+    elif no_instances(start_instances):
         # Just consider finish instances for the entire thing.
-        start_pos = finish_instances[0]
+        start_pos = None
         finish_pos = finish_instances[0]
     elif no_instances(finish_instances):
         start_pos = start_instances[0]
-        finish_pos = start_instances[0]
+        finish_pos = None
     else:
         start_pos = start_instances[0]
         finish_pos = finish_instances[0]
@@ -679,7 +684,7 @@ def find_common_chapters(start_instances, finish_instances):
     for start in start_instances:
         # Iterate over finish instances
         for finish in finish_instances:
-            if finish[0] == start[0]:
+            if start[0] == finish[0]:
                 # These two share a chapter.
                 good_starts.append(start)
                 good_finishes.append(finish)

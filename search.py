@@ -50,7 +50,7 @@ def lookup_fragments(args, fragment, arrays):
 
     return instances
 
-# mode: "total" = clean completely, tags = remove tags and fix punc, punc = keep punctuation
+# mode: "total" = clean completely, tags = remove tags and fix punc, punc = keep punctuation, "case": total mode, but preserve letter case.
 def clean_fragment(args, line, modelist):
     string = line
     if "tags" in modelist:
@@ -73,7 +73,7 @@ def clean_fragment(args, line, modelist):
     string = " ".join(non_empty)
 
 
-    if "total" in modelist or (args.punctuation and "punc" not in modelist):
+    if "total" in modelist or "case" in modelist or (args.punctuation and "punc" not in modelist):
         # Use re.findall() to split into tokens of just [A-Za-z0-9], stripping out punctuation.
         tokens = []
         for letter in string:
