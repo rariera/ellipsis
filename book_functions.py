@@ -37,7 +37,7 @@ def set_metadata(output, fic):
     output.add_author(fic.get_metadata('DC', 'creator')[0][0])
 
 def get_heading(soup, name):
-    for i in range(6):
+    for i in range(1, 7):
         tag = "h" + str(i)
         heading = soup.find_all(tag)
         if len(heading) > 0:
@@ -154,7 +154,6 @@ def get_innards(text, tag_type, start, finish):
 # Given a tag, e.g. <p class=blah>, get action: p.
 def get_tag_action(tag):
     tag_type = get_tag_type(tag)
-    scoop = tag[1:len(tag) - 2]
     innards = get_innards(tag, tag_type, 0, len(tag) - 1)
     tokens = innards.split(" ")
     return tokens[0]
@@ -165,13 +164,6 @@ def do_book_binding(output, toc, spine, ellipsis_filename):
 
     output.add_item(epub.EpubNcx())
     output.add_item(epub.EpubNav())
-
-    """
-    stylesheet = stylesheet_css()
-    output.add_item(stylesheet)
-    nav = nav_css()
-    output.add_item(nav)
-    """
 
     epub.write_epub(ellipsis_filename, output)
 
@@ -202,31 +194,6 @@ def print_all_items(output):
     print('==================================')
 
 
-def nav_css():
-    filename = "css/nav.css"
-    try:
-        file = open(filename, "r")
-        contents = file.read()
-        file.close()
-    except IOError:
-        print(f"Could not read file: {filename}")
-        exit(1)
-    nav = epub.EpubItem(uid="style_nav", file_name="style/nav.css", media_type="text/css", content=contents)
-
-    return nav
-
-def stylesheet_css():
-    filename = "css/stylesheet.css"
-    try:
-        file = open(filename, "r")
-        contents = file.read()
-        file.close()
-    except IOError:
-        print(f"Could not read file: {filename}")
-        exit(1)
-    stylesheet = epub.EpubItem(uid="css", file_name="style/stylesheet.css", media_type="text/css", content=contents)
-
-    return stylesheet
 
 
 if __name__ == "__main__":

@@ -173,8 +173,7 @@ def do_ellipses(args, item, book_arrays, soup):
     for line in lines:
         m0 = re.search("[<]p class[=]", line)
         if m0 == None:
-            cleaned = clean_fragment(args, line, ["punc"])
-            final.append(cleaned)
+            final.append(line)
             continue
 
 
@@ -279,7 +278,7 @@ def get_fragments(args, sentence, regex):
     
     raw_tokens = re.split(regex, sentence)
     tokens = []
-    for i, token in enumerate(raw_tokens):
+    for token in raw_tokens:
         if token == "":
             tokens.append("")
             continue
@@ -386,7 +385,6 @@ def assemble_line(args, arrays, instances, chapter_index, tokens, initial_line, 
         for line in arrays[chapter][start:finish + 1]:
             final_lines.append(line)
 
-    positions = (chapter, start, finish)
     do_print(args, f"TOKENS: {tokens}")
     do_print(args, f"PRE-TRIM: {final_lines}")
     if final_lines == []:
@@ -448,7 +446,10 @@ def trim_lines(args, final_lines, tokens, positions, prev, use_prev):
     final_last_line = " ".join(final_last_words)
     final_lines[length - 1] = final_last_line
 
-    return final_lines, final_finishing_pos + final_starting_pos
+    if length == 1:
+        return final_lines, final_finishing_pos + final_starting_pos
+    else:
+        return final_lines, final_finishing_pos
 
 def get_trim_parameters(args, complete_words, fragment_words):
     first_case = None
@@ -516,9 +517,6 @@ def compare_fragment(args, complete, fragment, starting_pos):
 
 
 def choose_instances(start_instances, finish_instances, chapter_index, prev):
-    start_pos = -1
-    finish_pos = -1
-
     # Check if the instances are in the correct chapter.
     start_instances = find_chapter_indexes(start_instances, chapter_index)
     finish_instances = find_chapter_indexes(finish_instances, chapter_index)
@@ -526,10 +524,9 @@ def choose_instances(start_instances, finish_instances, chapter_index, prev):
     if no_instances(start_instances) and no_instances(finish_instances):
         return None, None
     elif no_instances(start_instances):
-        finish_instances = find_chapter_indexes(finish_instances, chapter_index)
         start_instances, finish_instances = choose_by_prev(start_instances, finish_instances, chapter_index, prev)
     elif no_instances(finish_instances):
-        start_instances = find_chapter_indexes(start_instances, chapter_index)
+        pass
     else:
         # Narrow down options: must have a start and end fragment in the same chapter.
         start_instances, finish_instances = find_common_chapters(start_instances, finish_instances)
@@ -697,7 +694,7 @@ def find_common_chapters(start_instances, finish_instances):
                 good_starts.append(start)
                 good_finishes.append(finish)
     
-    return good_starts, good_finishes
+    return sorted(set(good_starts)), sorted(set(good_finishes))
 
 def get_instances(args, tokens, book_arrays):
     if len(tokens) != 2:
@@ -728,13 +725,13 @@ def list_to_string(lines):
 
 # From a line, get the start and end tags.
 def get_tags(line):
-    unequals = []
-
     tags = re.findall("[<][^<>]+[>]", line, re.DOTALL)
   
     found = False
     index = 0
     while not found:
+        if index >= len(tags):
+            raise ValueError(f"get_tags received a non-paragraph line: {line}")
         action = get_tag_action(tags[index])
         if action == "p":
             found = True

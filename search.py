@@ -27,23 +27,23 @@ def make_book_array(htmls):
 def lookup_fragments(args, fragment, arrays):
     # instances = [ (chap, line) tuples for all matches]
     instances = []
+    long_fragment = len(fragment.split(" ")) > 3
+    clean_fragment_str = clean_fragment(args, fragment, ["total"] if long_fragment else ["tags"])
     for x, chapter in enumerate(arrays):
         for y, line in enumerate(chapter):
             # TODO Make alternate modes of comparing for different sized fragments. Diff cleaning.
-            if (len(fragment.split(" ")) > 3):
-                fragment = clean_fragment(args, fragment, ["total"])
+            if long_fragment:
                 clean_line = clean_fragment(args, line, ["total"])
-                
-                m = re.findall(fragment, clean_line)
+
+                m = re.findall(clean_fragment_str, clean_line)
                 if m == []:
                     continue
                 else:
                     instances.append((x, y))
             else:
-                fragment = clean_fragment(args, fragment, ["tags"])
                 clean_line = clean_fragment(args, line, ["tags"])
 
-                if fragment not in clean_line:
+                if clean_fragment_str not in clean_line:
                     continue
                 else:
                     instances.append((x, y))
