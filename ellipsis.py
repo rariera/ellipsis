@@ -17,7 +17,13 @@ from search import lookup_fragments, clean_fragment
 
 """
 
-TODO can we pass to trim whether start or end instances were found? If start instances not found, we shouldn't trim front. Same for end.
+TODO Somewhere, we have that thing where if there's no start, then go back three for context. Add a caveat there that if the paragraph that the end-fragment
+points to is long, then just use that one instead of rehashing.
+TODO Don't reset prev if we have an ellipsis line that doesn't make it. Instead, when deciding if to use prev (at use point), check if the distance between
+prev and end-fragment is more than three. If more, just use last 2-3 for context. If it's less, use prev.
+TODO Can we pass to trim whether start or end instances were found? If start instances not found, we shouldn't trim front. Same for end.
+TODO When using calibre to download an anthology, the resultant epub doesn't work, but when downloading the fics separately and EpubMerging, it does.
+Look into this.
 
 -> See second instance in code example, an instance of a benign ellipsis sentence finding a match because the parts are too small - consider adding
 a cap to these, so matches can only be found with ~2+ words in a fragment?
@@ -173,7 +179,7 @@ def do_ellipses(args, item, book_arrays, soup):
 
 
         # Check if this line contains an ellipsis.
-        regex = "[ ]?[\\[]?([.][.][.]+|…)[\\]]?[ ]?"
+        regex = "[ ]?[\\[]?([.][.][.]+|…+|([.] )([.] )([.] )+)[\\]]?[ ]?"
         m1 = re.search(regex, line)
         if m1 == None:
             final.append(line)
@@ -237,7 +243,7 @@ def determine_chapter(args, lines, book_arrays):
             continue
 
         # Check if this line contains an ellipsis.
-        regex = "[ ]?[\\[]?([.][.][.]+|…)[\\]]?[ ]?"
+        regex = "[ ]?[\\[]?([.][.][.]+|…+|([.] )([.] )([.] )+)[\\]]?[ ]?"
         m1 = re.search(regex, line)
         if m1 == None:
             continue
@@ -276,6 +282,8 @@ def get_fragments(args, sentence, regex):
     for i, token in enumerate(raw_tokens):
         if token == "":
             tokens.append("")
+            continue
+        elif token == None:
             continue
         elif not contains_alnum(token):
             continue

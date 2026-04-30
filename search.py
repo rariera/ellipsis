@@ -63,6 +63,7 @@ def clean_fragment(args, line, modelist):
     string = re.sub("‘", "\'", string)
     string = re.sub("’", "\'", string)
     string = string.replace(u'\xa0', u' ')
+    string = string.replace("\n", " ")
 
     string_parts = string.split(" ")
     non_empty = []
