@@ -764,3 +764,277 @@ class TestGetHeading:
     def test_returns_default_when_no_heading(self):
         soup = self._make_soup("<p>no heading here</p>")
         assert bf.get_heading(soup, "file.xhtml") == "Chapter X"
+
+
+# ===========================================================================
+# Section 12: ellipsis.py — check_files
+# ===========================================================================
+
+class TestCheckFiles:
+    def test_both_files_exist(self, tmp_path):
+        fic = tmp_path / "fic.epub"
+        book = tmp_path / "book.epub"
+        fic.touch()
+        book.touch()
+        args = argparse.Namespace(fic_filename=str(fic), book_filename=str(book))
+        el.check_files(args)  # should not raise
+
+    def test_fic_missing_exits(self, tmp_path):
+        book = tmp_path / "book.epub"
+        book.touch()
+        args = argparse.Namespace(
+            fic_filename=str(tmp_path / "missing.epub"),
+            book_filename=str(book),
+        )
+        with pytest.raises(SystemExit):
+            el.check_files(args)
+
+    def test_book_missing_exits(self, tmp_path):
+        fic = tmp_path / "fic.epub"
+        fic.touch()
+        args = argparse.Namespace(
+            fic_filename=str(fic),
+            book_filename=str(tmp_path / "missing.epub"),
+        )
+        with pytest.raises(SystemExit):
+            el.check_files(args)
+
+
+# ===========================================================================
+# Section 13: ellipsis.py — do_print
+# ===========================================================================
+
+class TestDoPrint:
+    def test_verbose_true_prints(self, capsys):
+        args = make_args(verbose=True)
+        el.do_print(args, "hello")
+        assert "hello" in capsys.readouterr().out
+
+    def test_verbose_false_silent(self, capsys):
+        args = make_args(verbose=False)
+        el.do_print(args, "hello")
+        assert capsys.readouterr().out == ""
+
+
+# ===========================================================================
+# Section 14: ellipsis.py — get_ellipsis_filename bare path (no "/")
+# ===========================================================================
+
+class TestGetEllipsisFilenameBare:
+    def test_bare_filename_hits_empty_path_dir(self, monkeypatch):
+        # When there's no "/" in the path, path_dir = "" (line 100)
+        monkeypatch.chdir("/tmp")
+        result = el.get_ellipsis_filename("somefic.epub")
+        assert result == "ellipsis_somefic.epub"
+
+
+# ===========================================================================
+# Section 15: ellipsis.py — assemble_line branches
+# ===========================================================================
+
+class TestAssembleLine:
+    def _args(self):
+        return make_args()
+
+    def test_no_instances_returns_none(self):
+        args = self._args()
+        result = el.assemble_line(args, [[""]], ([], []), -1, ["", ""], "test", None)
+        assert result == (None, -1, None)
+
+    def test_only_start_instance_single_line(self):
+        args = self._args()
+        arrays = [["alpha beta gamma"]]
+        instances = ([(0, 0)], [])
+        tokens = ["alpha beta", ""]
+        lines, chapter, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", None)
+        assert lines is not None
+        assert chapter == 0
+
+    def test_only_finish_instance_single_line(self):
+        args = self._args()
+        arrays = [["alpha beta gamma"]]
+        instances = ([], [(0, 0)])
+        tokens = ["", "beta gamma"]
+        lines, chapter, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", None)
+        assert lines is not None
+        assert chapter == 0
+
+    def test_both_instances_two_lines(self):
+        args = self._args()
+        arrays = [["alpha beta gamma", "delta epsilon zeta"]]
+        instances = ([(0, 0)], [(0, 1)])
+        tokens = ["alpha beta", "epsilon zeta"]
+        lines, chapter, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", None)
+        assert lines is not None
+        assert len(lines) == 2
+
+    def test_finish_at_line_2_prev_none_backtracks(self):
+        # start_pos==None, start>=2, prev==None → start = finish - 2
+        args = self._args()
+        arrays = [["line zero", "line one", "alpha beta gamma"]]
+        instances = ([], [(0, 2)])
+        tokens = ["", "alpha beta gamma"]
+        lines, _, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", None)
+        assert lines is not None
+        assert len(lines) == 3
+
+    def test_finish_at_line_2_prev_different_chapter(self):
+        # start_pos==None, start>=2, prev from a different chapter
+        args = self._args()
+        arrays = [["line zero", "line one", "alpha beta gamma"]]
+        instances = ([], [(0, 2)])
+        tokens = ["", "alpha beta gamma"]
+        prev = [1, 1, 0]
+        lines, _, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", prev)
+        assert lines is not None
+
+    def test_large_span_capped_to_finish_minus_two(self):
+        # finish - start > 10 → start is capped to finish - 2
+        args = self._args()
+        arrays = [[f"word{i} end" for i in range(20)]]
+        instances = ([(0, 0)], [(0, 15)])
+        tokens = ["word0 end", "word15 end"]
+        lines, _, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", None)
+        assert lines is not None
+        assert len(lines) == 3  # indices 13, 14, 15
+
+    def test_finish_only_same_chapter_prev_rewinds_start(self):
+        # Lines 371-372: start_pos==None, start>=2, prev in same chapter
+        # → start = prev[1], do_prev = True
+        args = self._args()
+        arrays = [["line zero", "line one", "alpha beta gamma"]]
+        instances = ([], [(0, 2)])
+        tokens = ["", "alpha beta gamma"]
+        prev = [0, 1, 0]  # same chapter, prev ended at line 1 word 0
+        lines, chapter, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", prev)
+        assert lines is not None
+        assert chapter == 0
+
+
+# ===========================================================================
+# Section 16: ellipsis.py — trim_lines line 427 (use_prev, single exhausted line)
+# ===========================================================================
+
+class TestTrimLinesSingleExhausted:
+    def test_use_prev_single_line_fully_consumed(self):
+        # use_prev=True, single line, words <= prev[2]+2 and len(lines)==1 → line 427
+        args = make_args()
+        lines = ["a b"]          # 2 words
+        tokens = ["", "a b"]
+        positions = [None, (0, 0)]
+        prev = [0, 0, 2]         # prev[2]=2, prev[2]+2=4 > 2 is False; only 1 line
+        result, _ = el.trim_lines(args, lines, tokens, positions, prev, True)
+        assert result[0].startswith("a")
+
+
+# ===========================================================================
+# Section 17: ellipsis.py — choose_instances line 541
+# ===========================================================================
+
+class TestChooseInstancesNoCommonChapter:
+    def test_instances_in_different_chapters_returns_none_none(self):
+        # Both non-empty but no shared chapter → find_common_chapters returns [] →
+        # choose_by_proximity and choose_by_prev leave them empty → line 541
+        start_pos, finish_pos = el.choose_instances([(0, 1)], [(1, 4)], -1, None)
+        assert start_pos is None
+        assert finish_pos is None
+
+
+# ===========================================================================
+# Section 18: ellipsis.py — choose_by_prev lines 580 and 588
+# ===========================================================================
+
+class TestChooseByPrevEdgeCases:
+    def test_finish_all_before_chosen_start_returns_unchanged(self):
+        # start found (line 5), but finish (line 2) is before it → finish_index=None → line 580
+        starts = [(0, 5)]
+        finishes = [(0, 2)]
+        prev = [0, 4, 0]
+        new_starts, new_finishes = el.choose_by_prev(starts, finishes, 0, prev)
+        assert new_starts == [(0, 5)]
+        assert new_finishes == [(0, 2)]
+
+    def test_no_start_finish_before_prev_returns_unchanged(self):
+        # No starts; finish (line 2) is before prev (line 5) → finish_index=None → line 588
+        starts = []
+        finishes = [(0, 2)]
+        prev = [0, 5, 0]
+        new_starts, new_finishes = el.choose_by_prev(starts, finishes, 0, prev)
+        assert new_starts == []
+        assert new_finishes == [(0, 2)]
+
+
+# ===========================================================================
+# Section 19: search.py — lookup_fragments long-fragment branch (lines 36-42)
+# ===========================================================================
+
+class TestLookupFragmentsLong:
+    def test_long_fragment_found(self):
+        args = make_args()
+        arrays = [["the quick brown fox jumped over"]]
+        fragment = "quick brown fox jumped"  # 4 words → long_fragment = True
+        result = sr.lookup_fragments(args, fragment, arrays)
+        assert (0, 0) in result
+
+    def test_long_fragment_not_found(self):
+        args = make_args()
+        arrays = [["completely different text here now"]]
+        fragment = "quick brown fox jumped"
+        result = sr.lookup_fragments(args, fragment, arrays)
+        assert result == []
+
+    def test_long_fragment_across_chapters(self):
+        args = make_args()
+        arrays = [
+            ["nothing relevant here at all"],
+            ["the quick brown fox jumped over"],
+        ]
+        fragment = "quick brown fox jumped"
+        result = sr.lookup_fragments(args, fragment, arrays)
+        assert (1, 0) in result
+        assert (0, 0) not in result
+
+
+# ===========================================================================
+# Section 20: search.py — substitute (line 104)
+# ===========================================================================
+
+class TestSubstitute:
+    def test_basic_replacement(self):
+        assert sr.substitute("hello world", "world", "earth") == "hello earth"
+
+    def test_no_match_unchanged(self):
+        assert sr.substitute("hello world", "foo", "bar") == "hello world"
+
+    def test_regex_pattern(self):
+        assert sr.substitute("abc123", r"\d+", "NUM") == "abcNUM"
+
+
+# ===========================================================================
+# Section 21: book_functions.py — do_tag uncovered branches (lines 97, 107-112, 116-117)
+# ===========================================================================
+
+class TestDoTagUncoveredBranches:
+    def test_complete_tag_inside_held_paragraph(self):
+        # Line 97: COMPLETE tag (e.g. <br/>) encountered while a <p> is held
+        text = "<p><br/></p>"
+        lines = bf.parse_xhtml(text)
+        assert any("<br/>" in l for l in lines)
+
+    def test_special_opening_tag_becomes_own_line(self):
+        # Lines 110-112: special tag that is NOT div class="endnote-link" → standalone line
+        text = "<html>"
+        lines = bf.parse_xhtml(text)
+        assert "<html>" in lines
+
+    def test_endnote_link_div_becomes_held(self):
+        # Lines 107-108: div class="endnote-link" is held (not a standalone line)
+        text = '<div class="endnote-link"><p>content</p></div>'
+        lines = bf.parse_xhtml(text)
+        assert any("endnote-link" in l for l in lines)
+
+    def test_unmatched_closing_tag_becomes_own_line(self):
+        # Lines 116-117: closing tag while nothing is held → standalone line
+        text = "</p>"
+        lines = bf.parse_xhtml(text)
+        assert "</p>" in lines
