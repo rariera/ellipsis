@@ -54,7 +54,7 @@ def parse_xhtml(text):
             unequals.append(index)
 
     lines = []
-    held = False # held = False, of held = index in unequals of "<" of open tag.
+    held = None # held = None, or held = index in unequals of "<" of open tag.
     for index in range(0, len(unequals), 2):
         held, line = do_tag(text, unequals, index, held)
 
@@ -66,7 +66,7 @@ def parse_xhtml(text):
 
 
 def do_tag(text, unequals, index, held):
-    if held:
+    if held is not None:
         held_start, held_finish, held_innards, held_tokens = get_helds(unequals, held, text)
 
     start = unequals[index]
@@ -76,51 +76,51 @@ def do_tag(text, unequals, index, held):
     innards = get_innards(text, tag_type, start, finish)
 
     tokens = innards.split(" ")
-    
+
     # If we have a current held:
-    if held:
+    if held is not None:
         # If it's an opening, ignore it.
         if tag_type == OPENING:
-            return held, False
+            return held, None
         # If it's a closing, check if it's the right one - if so, mark the end of line.
         elif tag_type == CLOSING:
             if tokens[0] == held_tokens[0]:
                 line = make_line(text, held_start, finish)
-                return False, line
+                return None, line
             # If not, continue.
             else:
-                return held, False
+                return held, None
 
         # Else:
         else:
             # This should be encapsulated in the held line, so continue.
-            return held, False
+            return held, None
     # If not:
     else:
         # If it's an opening and not in special cases:
         if tag_type == OPENING and tokens[0] not in special:
             # Make this held, continue.
-            return index, False
+            return index, None
         # If it's an opening and in special cases:
         elif tag_type == OPENING:
             # Check if it's "div class="endnote-link" - if so, make this held, cont.
             if innards == "div class=\"endnote-link\"":
-                return index, False
+                return index, None
 
             # Make this a line of its own.
             line = make_line(text, start, finish)
-            return False, line
+            return None, line
         # If it's a closing:
         elif tag_type == CLOSING:
             # Make this a line of its own.
             line = make_line(text, start, finish)
-            return False, line
+            return None, line
 
         # If it's a complete:
         else:
             # Make this a line of its own.
             line = make_line(text, start, finish)
-            return False, line
+            return None, line
 
 def get_helds(unequals, held, text):
     held_start = unequals[held]
@@ -153,7 +153,7 @@ def get_innards(text, tag_type, start, finish):
 
 # Given a tag, e.g. <p class=blah>, get action: p.
 def get_tag_action(tag):
-    tag_type = get_tag_type(tag)
+    tag_type = get_tag_type(tag[1:-1])
     innards = get_innards(tag, tag_type, 0, len(tag) - 1)
     tokens = innards.split(" ")
     return tokens[0]

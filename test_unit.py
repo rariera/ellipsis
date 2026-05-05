@@ -322,11 +322,8 @@ class TestGetTagAction:
     def test_p_class_tag(self):
         assert bf.get_tag_action('<p class="foo">') == "p"
 
-    def test_closing_tag_returns_slash_prefix(self):
-        # get_tag_action receives the full tag including <>, passes it to get_tag_type
-        # which expects innards only — closing tags are misidentified as OPENING, so
-        # innards become "/p" rather than "p". The function is only used to find opening <p> tags.
-        assert bf.get_tag_action("</p>") == "/p"
+    def test_closing_tag(self):
+        assert bf.get_tag_action("</p>") == "p"
 
     def test_div_tag(self):
         assert bf.get_tag_action("<div>") == "div"
@@ -336,15 +333,13 @@ class TestGetTagAction:
 
 
 class TestParseXhtml:
-    def test_single_paragraph_with_wrapper(self):
-        # parse_xhtml uses held=index; index=0 is falsy, so the first tag encountered
-        # must not be the <p> itself. Real XHTML always has wrapper tags first.
-        text = "<body><p>Hello world</p></body>"
+    def test_single_paragraph(self):
+        text = "<p>Hello world</p>"
         lines = bf.parse_xhtml(text)
-        assert any("Hello world" in l for l in lines)
+        assert "<p>Hello world</p>" in lines
 
-    def test_multiple_paragraphs_with_wrapper(self):
-        text = "<body><p>First</p><p>Second</p></body>"
+    def test_multiple_paragraphs(self):
+        text = "<p>First</p><p>Second</p>"
         lines = bf.parse_xhtml(text)
         assert any("First" in l for l in lines)
         assert any("Second" in l for l in lines)
