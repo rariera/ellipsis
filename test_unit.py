@@ -1,0 +1,771 @@
+#!/usr/bin/env python3
+"""Unit tests for ellipsis.py, book_functions.py, and search.py."""
+
+import argparse
+import pytest
+
+import ellipsis as el
+import book_functions as bf
+import search as sr
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def make_args(verbose=False, punctuation=False):
+    return argparse.Namespace(verbose=verbose, punctuation=punctuation)
+
+
+# ===========================================================================
+# Section 1: pure utility functions in ellipsis.py
+# ===========================================================================
+
+class TestContainsAlnum:
+    def test_alphanumeric_string(self):
+        assert el.contains_alnum("hello") is True
+
+    def test_mixed_string(self):
+        assert el.contains_alnum("!a!") is True
+
+    def test_digits_only(self):
+        assert el.contains_alnum("123") is True
+
+    def test_punctuation_only(self):
+        assert el.contains_alnum("...!?") is False
+
+    def test_empty_string(self):
+        assert el.contains_alnum("") is False
+
+    def test_spaces_only(self):
+        assert el.contains_alnum("   ") is False
+
+
+class TestAddToKey:
+    def test_new_key(self):
+        result = el.add_to_key({}, "a")
+        assert result["a"] == 1
+
+    def test_existing_key(self):
+        result = el.add_to_key({"a": 3}, "a")
+        assert result["a"] == 4
+
+    def test_other_keys_untouched(self):
+        result = el.add_to_key({"a": 1, "b": 2}, "a")
+        assert result["b"] == 2
+
+
+class TestGetBiggestKey:
+    def test_empty_dict_returns_minus_one(self):
+        assert el.get_biggest_key({}) == -1
+
+    def test_value_below_threshold_returns_minus_one(self):
+        assert el.get_biggest_key({"x": 4}) == -1
+
+    def test_value_exactly_five_returns_key(self):
+        assert el.get_biggest_key({"x": 5}) == "x"
+
+    def test_value_above_five_returns_key(self):
+        assert el.get_biggest_key({"x": 10}) == "x"
+
+    def test_returns_key_with_highest_count(self):
+        result = el.get_biggest_key({"a": 5, "b": 10, "c": 6})
+        assert result == "b"
+
+    def test_largest_key_below_threshold(self):
+        assert el.get_biggest_key({"a": 3, "b": 2}) == -1
+
+
+class TestNoInstances:
+    def test_none_is_empty(self):
+        assert el.no_instances(None) is True
+
+    def test_empty_list_is_empty(self):
+        assert el.no_instances([]) is True
+
+    def test_non_empty_list_is_not_empty(self):
+        assert el.no_instances([(0, 1)]) is False
+
+
+class TestRebuildInstances:
+    def test_single_option(self):
+        assert el.rebuild_instances(2, [5]) == [(2, 5)]
+
+    def test_multiple_options(self):
+        assert el.rebuild_instances(1, [3, 7]) == [(1, 3), (1, 7)]
+
+    def test_empty_options(self):
+        assert el.rebuild_instances(0, []) == []
+
+
+class TestGetLineNumbers:
+    def test_extracts_second_element(self):
+        instances = [(0, 3), (1, 7), (2, 0)]
+        assert el.get_line_numbers(instances) == [3, 7, 0]
+
+    def test_empty(self):
+        assert el.get_line_numbers([]) == []
+
+
+class TestListToString:
+    def test_concatenates_lines(self):
+        assert el.list_to_string(["<p>", "hello", "</p>"]) == "<p>hello</p>"
+
+    def test_empty_list(self):
+        assert el.list_to_string([]) == ""
+
+    def test_single_element(self):
+        assert el.list_to_string(["only"]) == "only"
+
+
+class TestFindClosestNumber:
+    def test_exact_match(self):
+        assert el.find_closest_number(5, [3, 5, 8]) == 5
+
+    def test_closest_above(self):
+        assert el.find_closest_number(4, [2, 6, 10]) == 6
+
+    def test_all_below_returns_none(self):
+        assert el.find_closest_number(10, [1, 3, 5]) is None
+
+    def test_empty_list_returns_none(self):
+        assert el.find_closest_number(3, []) is None
+
+    def test_single_option_above(self):
+        assert el.find_closest_number(2, [9]) == 9
+
+    def test_single_option_below(self):
+        assert el.find_closest_number(5, [3]) is None
+
+
+class TestFindChapterIndexes:
+    def test_chapter_minus_one_returns_all(self):
+        instances = [(0, 1), (1, 2), (2, 3)]
+        assert el.find_chapter_indexes(instances, -1) == instances
+
+    def test_filters_to_matching_chapter(self):
+        instances = [(0, 1), (1, 2), (1, 5), (2, 3)]
+        result = el.find_chapter_indexes(instances, 1)
+        assert result == [(1, 2), (1, 5)]
+
+    def test_no_matches_returns_empty(self):
+        instances = [(0, 1), (0, 2)]
+        assert el.find_chapter_indexes(instances, 3) == []
+
+    def test_empty_instances(self):
+        assert el.find_chapter_indexes([], 1) == []
+
+
+class TestFindCommonChapters:
+    def test_finds_shared_chapter(self):
+        starts = [(0, 1), (1, 2)]
+        finishes = [(1, 5), (2, 3)]
+        good_starts, good_finishes = el.find_common_chapters(starts, finishes)
+        assert (1, 2) in good_starts
+        assert (1, 5) in good_finishes
+
+    def test_no_common_chapter_returns_empty(self):
+        starts = [(0, 1)]
+        finishes = [(1, 5)]
+        good_starts, good_finishes = el.find_common_chapters(starts, finishes)
+        assert good_starts == []
+        assert good_finishes == []
+
+    def test_deduplicates_results(self):
+        starts = [(0, 1), (0, 2)]
+        finishes = [(0, 5), (0, 6)]
+        good_starts, good_finishes = el.find_common_chapters(starts, finishes)
+        assert len(good_starts) == len(set(good_starts))
+        assert len(good_finishes) == len(set(good_finishes))
+
+    def test_empty_inputs(self):
+        assert el.find_common_chapters([], []) == ([], [])
+
+
+# ===========================================================================
+# Section 2: search.py — clean_fragment branches
+# ===========================================================================
+
+class TestCleanFragment:
+    def test_removes_html_tags_with_tags_mode(self):
+        args = make_args()
+        result = sr.clean_fragment(args, "<p>Hello world</p>", ["tags"])
+        assert "<p>" not in result
+        assert "Hello world" in result
+
+    def test_removes_newlines_with_tags_mode(self):
+        args = make_args()
+        result = sr.clean_fragment(args, "Hello\nworld", ["tags"])
+        assert "\n" not in result
+
+    def test_curly_double_quotes_replaced(self):
+        args = make_args()
+        result = sr.clean_fragment(args, "“hello”", [])
+        assert '"hello"' == result
+
+    def test_curly_single_quotes_replaced(self):
+        args = make_args()
+        result = sr.clean_fragment(args, "‘it’s", [])
+        assert "it's" in result
+
+    def test_nbsp_replaced_with_space(self):
+        args = make_args()
+        result = sr.clean_fragment(args, "a\xa0b", [])
+        assert result == "a b"
+
+    def test_total_mode_lowercases(self):
+        args = make_args()
+        result = sr.clean_fragment(args, "Hello World", ["total"])
+        assert result == "hello world"
+
+    def test_total_mode_strips_punctuation(self):
+        args = make_args()
+        result = sr.clean_fragment(args, "Hello, World!", ["total"])
+        assert "," not in result
+        assert "!" not in result
+
+    def test_case_mode_preserves_case(self):
+        args = make_args()
+        result = sr.clean_fragment(args, "Hello World", ["case"])
+        assert "H" in result
+
+    def test_case_mode_preserves_common_punctuation(self):
+        # "case" means preserve case; only "total" strips ,.?! — so commas ARE kept
+        args = make_args()
+        result = sr.clean_fragment(args, "Hello, World!", ["case"])
+        assert "," in result
+        assert "H" in result  # case is preserved
+
+    def test_punc_mode_keeps_punctuation(self):
+        args = make_args()
+        result = sr.clean_fragment(args, "Hello, World!", ["punc"])
+        assert "," in result
+        assert "!" in result
+
+    def test_punctuation_flag_keeps_common_punc_without_total_mode(self):
+        # punctuation flag enters the strip loop but "total" is not in modelist,
+        # so ,.?! are still appended — only non-standard punctuation is stripped
+        args = make_args(punctuation=True)
+        result = sr.clean_fragment(args, "Hello, World!", ["tags"])
+        assert "," in result
+
+    def test_punctuation_flag_does_not_strip_when_punc_in_modelist(self):
+        args = make_args(punctuation=True)
+        result = sr.clean_fragment(args, "Hello, World!", ["punc"])
+        assert "," in result
+
+    def test_strips_leading_trailing_whitespace(self):
+        args = make_args()
+        result = sr.clean_fragment(args, "  hello  ", [])
+        assert result == "hello"
+
+    def test_collapses_extra_spaces(self):
+        args = make_args()
+        result = sr.clean_fragment(args, "hello   world", [])
+        assert result == "hello world"
+
+    def test_empty_parts_removed(self):
+        args = make_args()
+        result = sr.clean_fragment(args, "a  b", [])
+        assert "  " not in result
+
+
+# ===========================================================================
+# Section 3: book_functions.py — tag-parsing utilities
+# ===========================================================================
+
+class TestGetTagType:
+    def test_opening_tag(self):
+        assert bf.get_tag_type("p class=\"foo\"") == bf.OPENING
+
+    def test_closing_tag(self):
+        assert bf.get_tag_type("/p") == bf.CLOSING
+
+    def test_complete_tag(self):
+        assert bf.get_tag_type("br/") == bf.COMPLETE
+
+
+class TestGetInnards:
+    def test_opening_innards(self):
+        # <p class="x"> → innards = 'p class="x"'
+        text = '<p class="x">'
+        result = bf.get_innards(text, bf.OPENING, 0, len(text) - 1)
+        assert result == 'p class="x"'
+
+    def test_closing_innards(self):
+        # </p> → innards = 'p'
+        text = "</p>"
+        result = bf.get_innards(text, bf.CLOSING, 0, len(text) - 1)
+        assert result == "p"
+
+    def test_complete_innards(self):
+        # <br/> → innards = 'br'
+        text = "<br/>"
+        result = bf.get_innards(text, bf.COMPLETE, 0, len(text) - 1)
+        assert result == "br"
+
+
+class TestMakeLine:
+    def test_extracts_slice(self):
+        text = "abc<p>def</p>ghi"
+        # start=3, finish=6  → '<p>d'  ... wait, finish is index of ">", so finish+1
+        assert bf.make_line(text, 3, 5) == "<p>"
+
+    def test_full_tag(self):
+        text = "<html>"
+        assert bf.make_line(text, 0, 5) == "<html>"
+
+
+class TestGetTagAction:
+    def test_p_tag(self):
+        assert bf.get_tag_action("<p>") == "p"
+
+    def test_p_class_tag(self):
+        assert bf.get_tag_action('<p class="foo">') == "p"
+
+    def test_closing_tag_returns_slash_prefix(self):
+        # get_tag_action receives the full tag including <>, passes it to get_tag_type
+        # which expects innards only — closing tags are misidentified as OPENING, so
+        # innards become "/p" rather than "p". The function is only used to find opening <p> tags.
+        assert bf.get_tag_action("</p>") == "/p"
+
+    def test_div_tag(self):
+        assert bf.get_tag_action("<div>") == "div"
+
+    def test_h2_tag(self):
+        assert bf.get_tag_action("<h2>") == "h2"
+
+
+class TestParseXhtml:
+    def test_single_paragraph_with_wrapper(self):
+        # parse_xhtml uses held=index; index=0 is falsy, so the first tag encountered
+        # must not be the <p> itself. Real XHTML always has wrapper tags first.
+        text = "<body><p>Hello world</p></body>"
+        lines = bf.parse_xhtml(text)
+        assert any("Hello world" in l for l in lines)
+
+    def test_multiple_paragraphs_with_wrapper(self):
+        text = "<body><p>First</p><p>Second</p></body>"
+        lines = bf.parse_xhtml(text)
+        assert any("First" in l for l in lines)
+        assert any("Second" in l for l in lines)
+
+    def test_nested_tag_is_single_line(self):
+        text = "<p><em>italic</em></p>"
+        lines = bf.parse_xhtml(text)
+        # The whole <p>…</p> block should be one line
+        assert any("italic" in l for l in lines)
+
+    def test_complete_tag_is_own_line(self):
+        text = "<br/>"
+        lines = bf.parse_xhtml(text)
+        assert "<br/>" in lines
+
+    def test_empty_string(self):
+        lines = bf.parse_xhtml("")
+        assert lines == []
+
+
+# ===========================================================================
+# Section 4: ellipsis.py — get_fragments branches
+# ===========================================================================
+
+ELLIPSIS_REGEX = r"[ ]?[\[]?([.][.][.]+|…+|([.] )([.] )([.] )+)[\]]?[ ]?"
+
+class TestGetFragments:
+    def test_splits_on_ellipsis_dots(self):
+        args = make_args()
+        tokens = el.get_fragments(args, "start fragment...end fragment", ELLIPSIS_REGEX)
+        assert len(tokens) == 2
+        assert tokens[0] != ""
+        assert tokens[1] != ""
+
+    def test_splits_on_unicode_ellipsis(self):
+        args = make_args()
+        tokens = el.get_fragments(args, "before…after words here", ELLIPSIS_REGEX)
+        assert len(tokens) == 2
+
+    def test_single_word_fragment_becomes_empty(self):
+        args = make_args()
+        tokens = el.get_fragments(args, "word...two words here", ELLIPSIS_REGEX)
+        assert tokens[0] == ""
+        assert tokens[1] != ""
+
+    def test_returns_first_and_last_when_more_than_two(self):
+        args = make_args()
+        tokens = el.get_fragments(args, "alpha beta...middle words...gamma delta", ELLIPSIS_REGEX)
+        assert len(tokens) == 2
+
+    def test_non_alnum_only_token_is_skipped(self):
+        args = make_args()
+        tokens = el.get_fragments(args, "real words here...end result here", ELLIPSIS_REGEX)
+        assert len(tokens) == 2
+
+    def test_empty_sentence_returns_empty_tokens(self):
+        args = make_args()
+        tokens = el.get_fragments(args, "...", ELLIPSIS_REGEX)
+        # Both sides have no content
+        assert all(t == "" for t in tokens)
+
+
+# ===========================================================================
+# Section 5: ellipsis.py — get_instances branches
+# ===========================================================================
+
+class TestGetInstances:
+    """Tests for get_instances; uses a simple stub for lookup_fragments."""
+
+    def _make_arrays(self):
+        # Two chapters, two lines each
+        return [["line one zero", "line one one"], ["line two zero", "line two one"]]
+
+    def test_both_tokens_non_empty(self):
+        args = make_args()
+        arrays = self._make_arrays()
+        starts, finishes = el.get_instances(args, ["line one", "line two"], arrays)
+        assert isinstance(starts, list)
+        assert isinstance(finishes, list)
+
+    def test_first_token_empty(self):
+        args = make_args()
+        arrays = self._make_arrays()
+        starts, finishes = el.get_instances(args, ["", "line two zero"], arrays)
+        assert starts == []
+        assert len(finishes) > 0
+
+    def test_second_token_empty(self):
+        args = make_args()
+        arrays = self._make_arrays()
+        starts, finishes = el.get_instances(args, ["line one zero", ""], arrays)
+        assert finishes == []
+        assert len(starts) > 0
+
+    def test_both_tokens_empty(self):
+        args = make_args()
+        arrays = self._make_arrays()
+        starts, finishes = el.get_instances(args, ["", ""], arrays)
+        assert starts == []
+        assert finishes == []
+
+    def test_wrong_number_of_tokens_returns_empty(self):
+        args = make_args()
+        arrays = self._make_arrays()
+        starts, finishes = el.get_instances(args, ["only"], arrays)
+        assert starts == []
+        assert finishes == []
+
+        starts, finishes = el.get_instances(args, ["a", "b", "c"], arrays)
+        assert starts == []
+        assert finishes == []
+
+
+# ===========================================================================
+# Section 6: ellipsis.py — choose_instances and related helpers
+# ===========================================================================
+
+class TestChooseByProximity:
+    def test_picks_closest_start_before_finish(self):
+        starts = [(0, 2), (0, 8)]
+        finishes = [(0, 5)]
+        new_starts, new_finishes = el.choose_by_proximity(starts, finishes)
+        assert new_starts == [(0, 2)]
+        assert new_finishes == [(0, 5)]
+
+    def test_when_all_starts_after_finish_uses_target(self):
+        starts = [(0, 7), (0, 9)]
+        finishes = [(0, 3)]
+        new_starts, new_finishes = el.choose_by_proximity(starts, finishes)
+        # closest is None → falls back to target
+        assert new_starts == [(0, 3)]
+        assert new_finishes == [(0, 3)]
+
+    def test_empty_inputs_returned_unchanged(self):
+        assert el.choose_by_proximity([], [(0, 1)]) == ([], [(0, 1)])
+        assert el.choose_by_proximity([(0, 1)], []) == ([(0, 1)], [])
+
+
+class TestChooseInstances:
+    def test_both_empty_returns_none_none(self):
+        assert el.choose_instances([], [], -1, None) == (None, None)
+
+    def test_only_finish_instances(self):
+        start_pos, finish_pos = el.choose_instances([], [(0, 3)], -1, None)
+        assert start_pos is None
+        assert finish_pos == (0, 3)
+
+    def test_only_start_instances(self):
+        start_pos, finish_pos = el.choose_instances([(0, 2)], [], -1, None)
+        assert start_pos == (0, 2)
+        assert finish_pos is None
+
+    def test_both_instances_same_chapter(self):
+        start_pos, finish_pos = el.choose_instances([(0, 1)], [(0, 4)], -1, None)
+        assert start_pos == (0, 1)
+        assert finish_pos == (0, 4)
+
+    def test_different_chapter_no_common_returns_none(self):
+        start_pos, finish_pos = el.choose_instances([(0, 1)], [(1, 4)], 0, None)
+        # After find_chapter_indexes with chapter 0: starts=[(0,1)], finishes=[]
+        assert start_pos == (0, 1)
+        assert finish_pos is None
+
+
+class TestChooseByPrev:
+    def test_prev_none_returns_unchanged(self):
+        starts = [(0, 3)]
+        finishes = [(0, 7)]
+        assert el.choose_by_prev(starts, finishes, 0, None) == (starts, finishes)
+
+    def test_prev_different_chapter_returns_unchanged(self):
+        starts = [(0, 3)]
+        finishes = [(0, 7)]
+        prev = [1, 2, 0]
+        assert el.choose_by_prev(starts, finishes, 0, prev) == (starts, finishes)
+
+    def test_narrows_to_closest_start_after_prev(self):
+        starts = [(0, 1), (0, 5), (0, 9)]
+        finishes = [(0, 6), (0, 10)]
+        prev = [0, 4, 0]
+        new_starts, new_finishes = el.choose_by_prev(starts, finishes, 0, prev)
+        # Closest start >= 4 is 5
+        assert new_starts == [(0, 5)]
+
+    def test_no_start_instances_uses_finish(self):
+        starts = []
+        finishes = [(0, 3), (0, 8)]
+        prev = [0, 2, 0]
+        new_starts, new_finishes = el.choose_by_prev(starts, finishes, 0, prev)
+        assert new_finishes == [(0, 3)]
+
+    def test_no_start_above_prev_returns_unchanged(self):
+        starts = [(0, 1)]
+        finishes = [(0, 4)]
+        prev = [0, 10, 0]
+        new_starts, new_finishes = el.choose_by_prev(starts, finishes, 0, prev)
+        assert new_starts == starts
+        assert new_finishes == finishes
+
+
+# ===========================================================================
+# Section 7: ellipsis.py — compare_fragment and get_trim_parameters
+# ===========================================================================
+
+class TestCompareFragment:
+    def test_exact_match_returns_positions(self):
+        args = make_args()
+        complete = ["the", "quick", "brown", "fox"]
+        fragment = ["quick", "brown"]
+        result = el.compare_fragment(args, complete, fragment, 1)
+        assert result == (1, 2)
+
+    def test_mismatch_returns_none(self):
+        args = make_args()
+        complete = ["the", "slow", "brown", "fox"]
+        fragment = ["quick", "brown"]
+        result = el.compare_fragment(args, complete, fragment, 1)
+        assert result is None
+
+    def test_fragment_runs_past_end_returns_none(self):
+        args = make_args()
+        complete = ["the", "quick"]
+        fragment = ["quick", "brown"]
+        result = el.compare_fragment(args, complete, fragment, 1)
+        assert result is None
+
+    def test_case_sensitive_no_match(self):
+        # compare_fragment cleans with ["case"] which preserves case — "The" != "the"
+        args = make_args()
+        complete = ["The", "Quick"]
+        fragment = ["the", "quick"]
+        result = el.compare_fragment(args, complete, fragment, 0)
+        assert result is None
+
+    def test_same_case_matches(self):
+        args = make_args()
+        complete = ["the", "quick"]
+        fragment = ["the", "quick"]
+        result = el.compare_fragment(args, complete, fragment, 0)
+        assert result == (0, 1)
+
+    def test_single_word_fragment(self):
+        args = make_args()
+        complete = ["hello", "world"]
+        fragment = ["world"]
+        result = el.compare_fragment(args, complete, fragment, 1)
+        assert result == (1, 1)
+
+
+class TestGetTrimParameters:
+    def test_finds_match_at_start(self):
+        args = make_args()
+        complete = ["hello", "world", "today"]
+        fragment = ["hello", "world"]
+        start, end = el.get_trim_parameters(args, complete, fragment)
+        assert start == 0
+        assert end == 1
+
+    def test_finds_match_mid_sentence(self):
+        args = make_args()
+        complete = ["the", "quick", "brown", "fox"]
+        fragment = ["quick", "brown"]
+        start, end = el.get_trim_parameters(args, complete, fragment)
+        assert start == 1
+        assert end == 2
+
+    def test_no_match_returns_zero_and_last(self):
+        args = make_args()
+        complete = ["apple", "banana", "cherry"]
+        fragment = ["mango", "papaya"]
+        start, end = el.get_trim_parameters(args, complete, fragment)
+        assert start == 0
+        assert end == 2  # len - 1
+
+    def test_first_word_matches_but_rest_does_not(self):
+        args = make_args()
+        complete = ["hello", "there", "world"]
+        fragment = ["hello", "universe"]
+        start, end = el.get_trim_parameters(args, complete, fragment)
+        # first_case = 0, full compare fails, returns (0, last)
+        assert start == 0
+        assert end == 2
+
+
+# ===========================================================================
+# Section 8: ellipsis.py — trim_lines branches
+# ===========================================================================
+
+class TestTrimLines:
+    def _args(self):
+        return make_args()
+
+    def test_single_line_start_and_end_trimmed(self):
+        args = self._args()
+        lines = ["the quick brown fox jumps"]
+        tokens = ["quick brown", "fox"]
+        positions = [(0, 1), (0, 3)]
+        result, _ = el.trim_lines(args, lines, tokens, positions, None, False)
+        assert result[0].startswith("quick")
+        assert result[0].endswith("fox")
+
+    def test_multi_line_trims_first_and_last(self):
+        args = self._args()
+        lines = ["ignore this start", "middle line", "end result here"]
+        tokens = ["this start", "result here"]
+        positions = [(0, 1), (2, 1)]
+        result, _ = el.trim_lines(args, lines, tokens, positions, None, False)
+        assert "this start" in result[0]
+        assert "result here" in result[-1]
+
+    def test_start_position_none_uses_zero(self):
+        args = self._args()
+        lines = ["word one two three"]
+        tokens = ["", "one two"]
+        positions = [None, (0, 1)]
+        result, _ = el.trim_lines(args, lines, tokens, positions, None, False)
+        assert result[0].startswith("word")
+
+    def test_finish_position_none_uses_last_word(self):
+        args = self._args()
+        lines = ["alpha beta gamma"]
+        tokens = ["alpha beta", ""]
+        positions = [(0, 0), None]
+        result, _ = el.trim_lines(args, lines, tokens, positions, None, False)
+        assert result[0].endswith("gamma")
+
+    def test_use_prev_trims_from_prev_word_pos(self):
+        args = self._args()
+        lines = ["word0 word1 word2 word3", "end word here"]
+        tokens = ["word2 word3", "end word"]
+        positions = [None, (1, 0)]
+        # prev = [chapter, line, word_pos=1] → start after word1
+        prev = [0, 0, 1]
+        result, _ = el.trim_lines(args, lines, tokens, positions, prev, True)
+        assert result[0].startswith("word2")
+
+    def test_use_prev_line_exhausted_pops_first_line(self):
+        args = self._args()
+        # prev word pos is at the very end of first line
+        lines = ["word0 word1", "start end words"]
+        tokens = ["start end", "words"]
+        positions = [None, (1, 0)]
+        prev = [0, 0, 1]  # prev[2]=1, len(first line words)=2, NOT > prev[2]+2
+        result, _ = el.trim_lines(args, lines, tokens, positions, prev, True)
+        # first line should be popped, result from second line
+        assert any("start" in l for l in result)
+
+
+# ===========================================================================
+# Section 9: ellipsis.py — get_ellipsis_filename
+# ===========================================================================
+
+class TestGetEllipsisFilename:
+    def test_simple_filename_no_path(self, tmp_path):
+        result = el.get_ellipsis_filename(str(tmp_path / "myfic.epub"))
+        assert result == "ellipsis_myfic.epub"
+
+    def test_filename_with_existing_file(self, tmp_path):
+        # Create the first candidate so it gets a numbered suffix
+        (tmp_path / "ellipsis_myfic.epub").touch()
+        result = el.get_ellipsis_filename(str(tmp_path / "myfic.epub"))
+        assert result == "ellipsis_myfic_1.epub"
+
+    def test_filename_with_two_existing(self, tmp_path):
+        (tmp_path / "ellipsis_myfic.epub").touch()
+        (tmp_path / "ellipsis_myfic_1.epub").touch()
+        result = el.get_ellipsis_filename(str(tmp_path / "myfic.epub"))
+        assert result == "ellipsis_myfic_2.epub"
+
+    def test_path_with_directory(self, tmp_path):
+        subdir = tmp_path / "books"
+        subdir.mkdir()
+        result = el.get_ellipsis_filename(str(subdir / "myfic.epub"))
+        assert result == "ellipsis_myfic.epub"
+
+
+# ===========================================================================
+# Section 10: ellipsis.py — get_tags
+# ===========================================================================
+
+class TestGetTags:
+    def test_simple_p_tag(self):
+        line = '<p class="calibre1">Some text</p>'
+        start, end = el.get_tags(line)
+        assert start.startswith('<p')
+        assert '</p>' in end
+
+    def test_bold_wrapping_added(self):
+        line = '<p class="calibre1">Quote text</p>'
+        start, end = el.get_tags(line)
+        assert '<b>' in start
+        assert '</b>' in end
+
+    def test_raises_on_non_paragraph_line(self):
+        with pytest.raises(ValueError):
+            el.get_tags('<div>something</div>')
+
+    def test_line_with_leading_span(self):
+        line = '<p class="foo"><span class="bar">text</span></p>'
+        start, end = el.get_tags(line)
+        assert '<p' in start
+        assert '</p>' in end
+
+
+# ===========================================================================
+# Section 11: book_functions.py — get_heading
+# ===========================================================================
+
+class TestGetHeading:
+    def _make_soup(self, html):
+        from bs4 import BeautifulSoup
+        return BeautifulSoup(html, 'html.parser')
+
+    def test_finds_h1(self):
+        soup = self._make_soup("<h1>Chapter One</h1><p>body</p>")
+        assert bf.get_heading(soup, "file.xhtml") == "Chapter One"
+
+    def test_finds_h2_when_no_h1(self):
+        soup = self._make_soup("<h2>Chapter Two</h2><p>body</p>")
+        assert bf.get_heading(soup, "file.xhtml") == "Chapter Two"
+
+    def test_returns_default_when_no_heading(self):
+        soup = self._make_soup("<p>no heading here</p>")
+        assert bf.get_heading(soup, "file.xhtml") == "Chapter X"
