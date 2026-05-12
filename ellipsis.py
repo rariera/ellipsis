@@ -171,7 +171,7 @@ def do_ellipses(args, item, book_arrays, soup):
     prev = None
 
     for line in lines:
-        m0 = re.search("[<]p class[=]", line)
+        m0 = re.search(r"[<]p\b", line)
         if m0 == None:
             final.append(line)
             continue
@@ -209,7 +209,6 @@ def do_ellipses(args, item, book_arrays, soup):
 
         # Note: we will only really need to pass sentence into assemble line if we are 
         # Considering the embedded case.
-        # TODO Figure out why sentence exists here and where it's going in general case?
         final_lines, _, new_prev = assemble_line(args, book_arrays, instances, chapter, tokens, line, prev)
         if final_lines == None:
             final.append(line)
@@ -237,7 +236,7 @@ def determine_chapter(args, lines, book_arrays):
     prev = None
 
     for line in lines:
-        m0 = re.search("[<]p class[=]", line)
+        m0 = re.search(r"[<]p\b", line)
         if m0 == None:
             continue
 
