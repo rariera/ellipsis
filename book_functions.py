@@ -20,7 +20,8 @@ def prepare_ebooks(fic_filename, book_filename):
     output = epub.EpubBook()
     set_metadata(output, fic_epub)
 
-    fic_htmls = fic_epub.get_items_of_type(ebooklib.ITEM_DOCUMENT)
+    fic_htmls = [item for item in fic_epub.get_items_of_type(ebooklib.ITEM_DOCUMENT)
+                 if not isinstance(item, epub.EpubNav)]
     book_htmls = book_epub.get_items_of_type(ebooklib.ITEM_DOCUMENT)
 
     

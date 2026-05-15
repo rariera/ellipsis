@@ -70,6 +70,10 @@ class TestPrepareEbooks:
         _, _, arrays = bf.prepare_ebooks(str(fic_epub_path), str(book_epub_path))
         assert arrays[book_chapter_index][0] == BOOK_CHAPTERS[0][1][0]
 
+    def test_fic_htmls_excludes_nav_items(self, fic_epub_path, book_epub_path):
+        _, fic_htmls, _ = bf.prepare_ebooks(str(fic_epub_path), str(book_epub_path))
+        assert not any(isinstance(item, epub.EpubNav) for item in fic_htmls)
+
 
 # ===========================================================================
 # book_functions.do_book_binding
