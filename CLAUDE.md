@@ -59,7 +59,7 @@ Some fic epubs use plain `<p>` tags rather than `<p class=...>`, which is why th
 ### Core data structures
 
 - `book_arrays`: `list[list[str]]` — `book_arrays[chapter][line]` is a plain-text paragraph
-- `instances`: `list[tuple[int, int]]` — each entry is `(chapter_index, line_index)` pointing into `book_arrays`
+- `instances`: `list[list[tuple[int, int]]]` — one inner list per fragment; each entry is `(chapter_index, line_index)` pointing into `book_arrays`. `instances[0]` is the start fragment, `instances[-1]` is the finish fragment, and `instances[1:-1]` are any middle fragments.
 - `prev`: `[chapter: int, line: int, word_pos: int]` — position of the last word of the previous matched quote, used to narrow candidates for the next one
 
 ### Processing pipeline (per fic chapter)
@@ -71,8 +71,9 @@ Some fic epubs use plain `<p>` tags rather than `<p class=...>`, which is why th
 
 ### Instance selection logic (`choose_instances`)
 
-Given start and finish candidate instances (each a list of `(chapter, line)` tuples):
-1. Filter to the determined chapter index
-2. `find_common_chapters` — keep only pairs that share a chapter
-3. `choose_by_proximity` — pick the start instance closest (from below) to the first finish instance
-4. `choose_by_prev` — among remaining candidates, pick the instance closest to (and after) `prev`
+`get_fragments` returns all fragments (start, any middles, finish) as a flat list. `get_instances` looks up each one and returns a list-of-lists in the same order. Given those candidate instance lists:
+1. Filter all to the determined chapter index
+2. `find_common_chapters` — keep only start/finish pairs that share a chapter
+3. `filter_by_middle` — remove (start, finish) pairs that have no middle-fragment instance falling between them; falls back to unfiltered if all pairs are eliminated
+4. `choose_by_proximity` — pick the start instance closest (from below) to the first finish instance
+5. `choose_by_prev` — among remaining candidates, pick the instance closest to (and after) `prev`

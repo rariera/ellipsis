@@ -385,10 +385,10 @@ class TestGetFragments:
         assert tokens[0] == ""
         assert tokens[1] != ""
 
-    def test_returns_first_and_last_when_more_than_two(self):
+    def test_returns_all_fragments_when_more_than_two(self):
         args = make_args()
         tokens = el.get_fragments(args, "alpha beta...middle words...gamma delta", ELLIPSIS_REGEX)
-        assert len(tokens) == 2
+        assert len(tokens) == 3
 
     def test_non_alnum_only_token_is_skipped(self):
         args = make_args()
@@ -416,41 +416,37 @@ class TestGetInstances:
     def test_both_tokens_non_empty(self):
         args = make_args()
         arrays = self._make_arrays()
-        starts, finishes = el.get_instances(args, ["line one", "line two"], arrays)
-        assert isinstance(starts, list)
-        assert isinstance(finishes, list)
+        instances = el.get_instances(args, ["line one", "line two"], arrays)
+        assert isinstance(instances[0], list)
+        assert isinstance(instances[-1], list)
 
     def test_first_token_empty(self):
         args = make_args()
         arrays = self._make_arrays()
-        starts, finishes = el.get_instances(args, ["", "line two zero"], arrays)
-        assert starts == []
-        assert len(finishes) > 0
+        instances = el.get_instances(args, ["", "line two zero"], arrays)
+        assert instances[0] == []
+        assert len(instances[-1]) > 0
 
     def test_second_token_empty(self):
         args = make_args()
         arrays = self._make_arrays()
-        starts, finishes = el.get_instances(args, ["line one zero", ""], arrays)
-        assert finishes == []
-        assert len(starts) > 0
+        instances = el.get_instances(args, ["line one zero", ""], arrays)
+        assert instances[-1] == []
+        assert len(instances[0]) > 0
 
     def test_both_tokens_empty(self):
         args = make_args()
         arrays = self._make_arrays()
-        starts, finishes = el.get_instances(args, ["", ""], arrays)
-        assert starts == []
-        assert finishes == []
+        instances = el.get_instances(args, ["", ""], arrays)
+        assert instances[0] == []
+        assert instances[-1] == []
 
-    def test_wrong_number_of_tokens_returns_empty(self):
+    def test_three_tokens_returns_three_lists(self):
         args = make_args()
         arrays = self._make_arrays()
-        starts, finishes = el.get_instances(args, ["only"], arrays)
-        assert starts == []
-        assert finishes == []
-
-        starts, finishes = el.get_instances(args, ["a", "b", "c"], arrays)
-        assert starts == []
-        assert finishes == []
+        instances = el.get_instances(args, ["line one zero", "line one one", "line two zero"], arrays)
+        assert len(instances) == 3
+        assert isinstance(instances[1], list)
 
 
 # ===========================================================================
@@ -478,30 +474,108 @@ class TestChooseByProximity:
         assert el.choose_by_proximity([(0, 1)], []) == ([(0, 1)], [])
 
 
+class TestFilterByMiddle:
+    def test_no_middle_instances_passthrough(self):
+        starts = [(0, 1)]
+        finishes = [(0, 5)]
+        result = el.filter_by_middle(starts, finishes, [])
+        assert result == (starts, finishes)
+
+    def test_empty_middle_list_passthrough(self):
+        starts = [(0, 1)]
+        finishes = [(0, 5)]
+        result = el.filter_by_middle(starts, finishes, [[]])
+        assert result == (starts, finishes)
+
+    def test_middle_within_range_keeps_pair(self):
+        starts = [(0, 1)]
+        finishes = [(0, 5)]
+        middles = [[(0, 3)]]
+        good_starts, good_finishes = el.filter_by_middle(starts, finishes, middles)
+        assert (0, 1) in good_starts
+        assert (0, 5) in good_finishes
+
+    def test_middle_outside_range_eliminates_pair_falls_back(self):
+        starts = [(0, 1)]
+        finishes = [(0, 5)]
+        middles = [[(0, 8)]]
+        good_starts, good_finishes = el.filter_by_middle(starts, finishes, middles)
+        # All pairs eliminated → fallback to original
+        assert good_starts == starts
+        assert good_finishes == finishes
+
+    def test_middle_eliminates_finish_with_no_valid_start(self):
+        # Middle at line 12 falls in (1,15) and (10,15) but not in (1,5) or (10,5)
+        # so finish (0,5) has no valid pairing and is removed; finish (0,15) is kept
+        starts = [(0, 1), (0, 10)]
+        finishes = [(0, 5), (0, 15)]
+        middles = [[(0, 12)]]
+        good_starts, good_finishes = el.filter_by_middle(starts, finishes, middles)
+        assert (0, 5) not in good_finishes
+        assert (0, 15) in good_finishes
+        assert (0, 1) in good_starts
+        assert (0, 10) in good_starts
+
+    def test_middle_on_boundary_is_valid(self):
+        starts = [(0, 3)]
+        finishes = [(0, 3)]
+        middles = [[(0, 3)]]  # same line as start/finish
+        good_starts, good_finishes = el.filter_by_middle(starts, finishes, middles)
+        assert (0, 3) in good_starts
+
+    def test_no_middle_instances_in_chapter_skips_constraint(self):
+        starts = [(0, 1)]
+        finishes = [(0, 5)]
+        middles = [[(1, 3)]]  # different chapter → constraint skipped
+        good_starts, good_finishes = el.filter_by_middle(starts, finishes, middles)
+        assert (0, 1) in good_starts
+        assert (0, 5) in good_finishes
+
+
 class TestChooseInstances:
     def test_both_empty_returns_none_none(self):
-        assert el.choose_instances([], [], -1, None) == (None, None)
+        assert el.choose_instances([], [], [], -1, None) == (None, None)
 
     def test_only_finish_instances(self):
-        start_pos, finish_pos = el.choose_instances([], [(0, 3)], -1, None)
+        start_pos, finish_pos = el.choose_instances([], [(0, 3)], [], -1, None)
         assert start_pos is None
         assert finish_pos == (0, 3)
 
     def test_only_start_instances(self):
-        start_pos, finish_pos = el.choose_instances([(0, 2)], [], -1, None)
+        start_pos, finish_pos = el.choose_instances([(0, 2)], [], [], -1, None)
         assert start_pos == (0, 2)
         assert finish_pos is None
 
     def test_both_instances_same_chapter(self):
-        start_pos, finish_pos = el.choose_instances([(0, 1)], [(0, 4)], -1, None)
+        start_pos, finish_pos = el.choose_instances([(0, 1)], [(0, 4)], [], -1, None)
         assert start_pos == (0, 1)
         assert finish_pos == (0, 4)
 
     def test_different_chapter_no_common_returns_none(self):
-        start_pos, finish_pos = el.choose_instances([(0, 1)], [(1, 4)], 0, None)
+        start_pos, finish_pos = el.choose_instances([(0, 1)], [(1, 4)], [], 0, None)
         # After find_chapter_indexes with chapter 0: starts=[(0,1)], finishes=[]
         assert start_pos == (0, 1)
         assert finish_pos is None
+
+    def test_middle_filters_wrong_pair(self):
+        # Start at line 1, finish at line 5; middle only matches line 8 (outside range)
+        # → filter eliminates the pair → falls back to unfiltered
+        starts = [(0, 1)]
+        finishes = [(0, 5)]
+        middles = [[(0, 8)]]
+        start_pos, finish_pos = el.choose_instances(starts, finishes, middles, -1, None)
+        # Fallback: pair still used
+        assert start_pos == (0, 1)
+        assert finish_pos == (0, 5)
+
+    def test_middle_keeps_valid_pair(self):
+        # Two possible (start, finish) pairs; middle disambiguates to second one
+        starts = [(0, 1), (0, 10)]
+        finishes = [(0, 5), (0, 15)]
+        middles = [[(0, 12)]]  # only falls between (10, 15)
+        start_pos, finish_pos = el.choose_instances(starts, finishes, middles, -1, None)
+        assert start_pos == (0, 10)
+        assert finish_pos == (0, 15)
 
 
 class TestChooseByPrev:
@@ -878,8 +952,32 @@ class TestAssembleLine:
         assert lines is not None
         assert len(lines) == 3
 
+    def test_finish_long_line_fragment_at_start_adds_context(self):
+        # start_pos==None, finish line is 31 words but fragment only covers first 2 →
+        # trimmed count is 2, so context is still added
+        args = self._args()
+        long_line = " ".join(f"word{i}" for i in range(31))
+        arrays = [["line zero", "line one", long_line]]
+        instances = ([], [(0, 2)])
+        tokens = ["", "word0 word1"]
+        lines, _, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", None)
+        assert lines is not None
+        assert len(lines) == 3
+
+    def test_finish_long_line_fragment_at_end_no_context(self):
+        # start_pos==None, finish line is 31 words and fragment covers up to the last word →
+        # trimmed count is 31 > 30, so no context is added
+        args = self._args()
+        long_line = " ".join(f"word{i}" for i in range(31))
+        arrays = [["line zero", "line one", long_line]]
+        instances = ([], [(0, 2)])
+        tokens = ["", "word29 word30"]
+        lines, _, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", None)
+        assert lines is not None
+        assert len(lines) == 1
+
     def test_finish_at_line_2_prev_different_chapter(self):
-        # start_pos==None, start>=2, prev from a different chapter
+        # start_pos==None, start>=2, prev from a different chapter → start = finish - 2
         args = self._args()
         arrays = [["line zero", "line one", "alpha beta gamma"]]
         instances = ([], [(0, 2)])
@@ -887,6 +985,29 @@ class TestAssembleLine:
         prev = [1, 1, 0]
         lines, _, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", prev)
         assert lines is not None
+        assert len(lines) == 3
+
+    def test_finish_only_prev_too_far_backtracks(self):
+        # start_pos==None, start>=2, prev in same chapter but distance > 3 → start = finish - 2
+        args = self._args()
+        arrays = [["l0", "l1", "l2", "l3", "l4", "l5", "alpha beta gamma"]]
+        instances = ([], [(0, 6)])
+        tokens = ["", "alpha beta gamma"]
+        prev = [0, 2, 0]  # distance = 6 - 2 = 4 > 3
+        lines, _, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", prev)
+        assert lines is not None
+        assert len(lines) == 3  # indices 4, 5, 6
+
+    def test_finish_only_prev_after_finish_backtracks(self):
+        # start_pos==None, start>=2, finish < prev[1] → start = finish - 2
+        args = self._args()
+        arrays = [["l0", "l1", "alpha beta gamma", "l3", "l4"]]
+        instances = ([], [(0, 2)])
+        tokens = ["", "alpha beta gamma"]
+        prev = [0, 4, 0]  # finish (2) < prev[1] (4)
+        lines, _, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", prev)
+        assert lines is not None
+        assert len(lines) == 3  # indices 0, 1, 2
 
     def test_large_span_capped_to_finish_minus_two(self):
         # finish - start > 10 → start is capped to finish - 2
@@ -934,8 +1055,8 @@ class TestTrimLinesSingleExhausted:
 class TestChooseInstancesNoCommonChapter:
     def test_instances_in_different_chapters_returns_none_none(self):
         # Both non-empty but no shared chapter → find_common_chapters returns [] →
-        # choose_by_proximity and choose_by_prev leave them empty → line 541
-        start_pos, finish_pos = el.choose_instances([(0, 1)], [(1, 4)], -1, None)
+        # choose_by_proximity and choose_by_prev leave them empty → None, None
+        start_pos, finish_pos = el.choose_instances([(0, 1)], [(1, 4)], [], -1, None)
         assert start_pos is None
         assert finish_pos is None
 

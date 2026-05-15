@@ -16,12 +16,8 @@ from search import lookup_fragments, clean_fragment
 # by original text.
 
 """
+TODO (second pass, after middle-fragment filtering): if start fragment is empty/weak, use a middle fragment as a positional anchor (like prev) to locate the end, then back up for context.
 
-TODO Somewhere, we have that thing where if there's no start, then go back three for context. Add a caveat there that if the paragraph that the end-fragment
-points to is long, then just use that one instead of rehashing.
-TODO Don't reset prev if we have an ellipsis line that doesn't make it. Instead, when deciding if to use prev (at use point), check if the distance between
-prev and end-fragment is more than three. If more, just use last 2-3 for context. If it's less, use prev.
-TODO Can we pass to trim whether start or end instances were found? If start instances not found, we shouldn't trim front. Same for end.
 TODO When using calibre to download an anthology, the resultant epub doesn't work, but when downloading the fics separately and EpubMerging, it does.
 Look into this.
 
@@ -29,7 +25,10 @@ Look into this.
 a cap to these, so matches can only be found with ~2+ words in a fragment?
 \-> Re. the above, add a check for if fragments are 0-2/3 long and only the start matches, don't match those.
 
--> Do the processing of some of them, with no output, to get the most likely chapter, then run through from the start to get the most accurate output.
+-> Short fragments can cause spurious cross-chapter matches: e.g. a fic line whose both fragments are short found a match in chapter 26 instead of chapter 0
+   during real-epub testing. The determine_chapter vote should usually catch this, but short fragments that happen to match elsewhere can slip through.
+   Consider an aggregate confidence score (e.g. total matched words across all fragments) as the acceptance threshold — two short fragments that together
+   reach enough words could still be accepted, whereas a single short fragment alone would not. This is more flexible than a per-fragment minimum length.
 
 -> Add a tag for works with only short fragments (where they would frequently fall into the ignored category) to alter length considerations to still
     cover most of the breadth of fragments.
@@ -37,8 +36,6 @@ a cap to these, so matches can only be found with ~2+ words in a fragment?
 -> Add a mode with -e where we will consider the embedded case as well. Alternatively, just check for embedded case for cases where the quote isn't found.
     It's only applicable then, anyway.
 
-[!] -> Implement the three levels of fragment instance selection: (if applicable) start and end chapter matching, (if applicable) chapter_index checking,
- (intra-chapter) adjacency matching.
 -> Figure out getting ebooklib css working.
 -> Revisit how deeply to go into tags so we don't lose whole-line markings of stuff like italics for quote lines.
 
@@ -195,19 +192,16 @@ def do_ellipses(args, item, book_arrays, soup):
         do_print(args, "")
         do_print(args, "===")
         do_print(args, f"Current Chapter: {chapter}")
-        # TODO Rejig this part - check for regex ellipsis in the parts, remove ellipses.
-        # Then send the parts to lookup. We'll do cleanup upon delivery.
         tokens = get_fragments(args, sentence, regex)
         do_print(args, f"Tokens: {tokens}")
         instances = get_instances(args, tokens, book_arrays)
         do_print(args, f"Instances: {instances}")
-        if no_instances(instances[0]) and no_instances(instances[1]):
+        if no_instances(instances[0]) and no_instances(instances[-1]):
             do_print(args, f"Not Found: {sentence}")
-            prev = None
             final.append(line)
             continue
 
-        # Note: we will only really need to pass sentence into assemble line if we are 
+        # Note: we will only really need to pass sentence into assemble line if we are
         # Considering the embedded case.
         final_lines, _, new_prev = assemble_line(args, book_arrays, instances, chapter, tokens, line, prev)
         if final_lines == None:
@@ -254,9 +248,8 @@ def determine_chapter(args, lines, book_arrays):
         tokens = get_fragments(args, sentence, regex)
 
         instances = get_instances(args, tokens, book_arrays)
-        if no_instances(instances[0]) and no_instances(instances[1]):
+        if no_instances(instances[0]) and no_instances(instances[-1]):
             do_print(args, f"Not Found: {sentence}")
-            prev = None
             continue
 
         final_lines, given_chapter, new_prev = assemble_line(args, book_arrays, instances, get_biggest_key(chapters), tokens, sentence, prev)
@@ -270,8 +263,6 @@ def determine_chapter(args, lines, book_arrays):
 
 
 
-# TODO Our fragment arrays can now contain more than two fragments. Implement this functionality
-# elsewhere.
 def get_fragments(args, sentence, regex):
     """Do basic line cleaning, split into fragments by regex."""
     
@@ -295,11 +286,7 @@ def get_fragments(args, sentence, regex):
 
         tokens.append(clean_fragment(args, token, ["punc"]))
 
-    # TODO remove this section and instead make the proper functionality for handling more than two tokens.
-    if len(tokens) > 2:
-        return [tokens[0], tokens[len(tokens) - 1]]
-    else:
-        return tokens
+    return tokens
 
 
 
@@ -332,9 +319,10 @@ def assemble_line(args, arrays, instances, chapter_index, tokens, initial_line, 
     final_lines = []
 
     start_instances = instances[0]
-    finish_instances = instances[1]
+    finish_instances = instances[-1]
+    middle_instances = instances[1:-1]
 
-    start_pos, finish_pos = choose_instances(start_instances, finish_instances, chapter_index, prev)
+    start_pos, finish_pos = choose_instances(start_instances, finish_instances, middle_instances, chapter_index, prev)
     if start_pos == None and finish_pos == None:
         do_print(args, f"Not Quality: {initial_line}")
         do_print(args, "")
@@ -359,13 +347,20 @@ def assemble_line(args, arrays, instances, chapter_index, tokens, initial_line, 
 
     # Add context in cases where only finish_instances is given and the position of the quote isn't right at the start of the chapter.
     if start_pos == None and start >= 2:
-        # Add the line before for context.
-        if prev == None:
+        # prev = [chapter, line, word]
+        finish_line_words = arrays[chapter][finish].split()
+        _, finish_trim_idx = get_trim_parameters(args, finish_line_words, tokens[-1].split())
+        if finish_trim_idx + 1 > 30:
+            do_print(args, "Reason: End line is long enough to stand alone.")
+        elif prev == None:
             start = start - 2
             do_print(args, "Reason: Prev is none.")
-        # prev = [chapter, line, word]
         elif chapter != prev[0]:
+            start = start - 2
             do_print(args, "Reason: Prev is from different chapter.")
+        elif finish < prev[1] or finish - prev[1] > 3:
+            start = start - 2
+            do_print(args, "Reason: Prev too far.")
         else:
             start = prev[1]
             do_prev = True
@@ -396,7 +391,6 @@ def assemble_line(args, arrays, instances, chapter_index, tokens, initial_line, 
 
     return final_lines, chapter, prev
 
-# TODO Handle cases where one/some of the fragments are empty.
 def trim_lines(args, final_lines, tokens, positions, prev, use_prev):
     do_print(args, f"Start Pos: {positions[0]}.")
     do_print(args, f"Finish Pos: {positions[1]}.")
@@ -406,7 +400,7 @@ def trim_lines(args, final_lines, tokens, positions, prev, use_prev):
     final_finishing_pos = None
 
     start_fragment = tokens[0]
-    finish_fragment = tokens[1]
+    finish_fragment = tokens[-1]
     frag_start_words = start_fragment.split(" ")
     frag_finish_words = finish_fragment.split(" ")
 
@@ -515,7 +509,42 @@ def compare_fragment(args, complete, fragment, starting_pos):
     return starting_pos, starting_pos + len(fragment) - 1
 
 
-def choose_instances(start_instances, finish_instances, chapter_index, prev):
+def filter_by_middle(start_instances, finish_instances, middle_instances):
+    """Filter (start, finish) pairs to those with at least one middle instance between them.
+    Falls back to unfiltered if no pairs survive."""
+    active_middles = [m for m in middle_instances if m]
+    if not active_middles:
+        return start_instances, finish_instances
+
+    good_starts = set()
+    good_finishes = set()
+
+    for start in start_instances:
+        for finish in finish_instances:
+            if start[0] != finish[0]:
+                continue
+            chapter = start[0]
+            start_line = start[1]
+            finish_line = finish[1]
+            valid = True
+            for mid_list in active_middles:
+                chapter_mids = [m for m in mid_list if m[0] == chapter]
+                if not chapter_mids:
+                    continue
+                if not any(start_line <= m[1] <= finish_line for m in chapter_mids):
+                    valid = False
+                    break
+            if valid:
+                good_starts.add(start)
+                good_finishes.add(finish)
+
+    if not good_starts:
+        return start_instances, finish_instances
+
+    return sorted(good_starts), sorted(good_finishes)
+
+
+def choose_instances(start_instances, finish_instances, middle_instances, chapter_index, prev):
     # Check if the instances are in the correct chapter.
     start_instances = find_chapter_indexes(start_instances, chapter_index)
     finish_instances = find_chapter_indexes(finish_instances, chapter_index)
@@ -529,6 +558,9 @@ def choose_instances(start_instances, finish_instances, chapter_index, prev):
     else:
         # Narrow down options: must have a start and end fragment in the same chapter.
         start_instances, finish_instances = find_common_chapters(start_instances, finish_instances)
+
+        # Use middle fragments to filter ambiguous (start, finish) pairs.
+        start_instances, finish_instances = filter_by_middle(start_instances, finish_instances, middle_instances)
 
         # Narrow our options by choosing start and finish instances by proximity.
         start_instances, finish_instances = choose_by_proximity(start_instances, finish_instances)
@@ -696,23 +728,13 @@ def find_common_chapters(start_instances, finish_instances):
     return sorted(set(good_starts)), sorted(set(good_finishes))
 
 def get_instances(args, tokens, book_arrays):
-    if len(tokens) != 2:
-        return [], []
-
-    if tokens[0] != "" and tokens[1] != "":
-        start_instances = lookup_fragments(args, tokens[0], book_arrays)
-        finish_instances = lookup_fragments(args, tokens[1], book_arrays)
-    elif tokens[0] == "" and tokens[1] != "":
-        start_instances = []
-        finish_instances = lookup_fragments(args, tokens[1], book_arrays)
-    elif tokens[0] != "" and tokens[1] == "":
-        start_instances = lookup_fragments(args, tokens[0], book_arrays)
-        finish_instances = []
-    else:
-        start_instances = []
-        finish_instances = []
-
-    return start_instances, finish_instances
+    instances = []
+    for token in tokens:
+        if token != "":
+            instances.append(lookup_fragments(args, token, book_arrays))
+        else:
+            instances.append([])
+    return instances
 
 def list_to_string(lines):
     string = ""

@@ -31,7 +31,6 @@ def lookup_fragments(args, fragment, arrays):
     clean_fragment_str = clean_fragment(args, fragment, ["total"] if long_fragment else ["tags"])
     for x, chapter in enumerate(arrays):
         for y, line in enumerate(chapter):
-            # TODO Make alternate modes of comparing for different sized fragments. Diff cleaning.
             if long_fragment:
                 clean_line = clean_fragment(args, line, ["total"])
 
@@ -57,7 +56,6 @@ def clean_fragment(args, line, modelist):
         string = re.sub("[<][^<>]+[>]", "", string)
         string = re.sub("\n", "", string)
 
-    # TODO Add substitutions for stuff we want to streamline for checking purposes: e.g. "", '', etc? Look through a book to see.
     string = re.sub("“", "\"", string)
     string = re.sub("”", "\"", string)
     string = re.sub("‘", "\'", string)
