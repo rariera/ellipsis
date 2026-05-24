@@ -30,6 +30,13 @@ a cap to these, so matches can only be found with ~2+ words in a fragment?
    Consider an aggregate confidence score (e.g. total matched words across all fragments) as the acceptance threshold — two short fragments that together
    reach enough words could still be accepted, whereas a single short fragment alone would not. This is more flexible than a per-fragment minimum length.
 
+-> Set a thing so that if there are more than ~10 matches in a chapter, but less than ~10% of them match valid stuff, then kind of pause the execution
+and be like, do you want to continue? And have options. (Cos something's definitely off with the quotes being given, maybe an external addition of
+funky brackets or something?)
+Be like, less than ten percent of these were legit! Do you want to continue, or do you want to stop? And give an example of one of the fragments with
+some options of common ways they might be failing. (E.g. weird added punctuation, wrong epub used to compare, quotes consistently too short, etc.)
+   
+
 -> Add a tag for works with only short fragments (where they would frequently fall into the ignored category) to alter length considerations to still
     cover most of the breadth of fragments.
 -> Add a tag for ignoring speech marks and other extraneous punctuation, so that only alphanumeric characters and .,?! are considered.
