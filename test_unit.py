@@ -416,37 +416,114 @@ class TestGetInstances:
     def test_both_tokens_non_empty(self):
         args = make_args()
         arrays = self._make_arrays()
-        instances = el.get_instances(args, ["line one", "line two"], arrays)
+        instances, *_ = el.get_instances(args, ["line one", "line two"], arrays)
         assert isinstance(instances[0], list)
         assert isinstance(instances[-1], list)
 
     def test_first_token_empty(self):
         args = make_args()
         arrays = self._make_arrays()
-        instances = el.get_instances(args, ["", "line two zero"], arrays)
+        instances, *_ = el.get_instances(args, ["", "line two zero"], arrays)
         assert instances[0] == []
         assert len(instances[-1]) > 0
 
     def test_second_token_empty(self):
         args = make_args()
         arrays = self._make_arrays()
-        instances = el.get_instances(args, ["line one zero", ""], arrays)
+        instances, *_ = el.get_instances(args, ["line one zero", ""], arrays)
         assert instances[-1] == []
         assert len(instances[0]) > 0
 
     def test_both_tokens_empty(self):
         args = make_args()
         arrays = self._make_arrays()
-        instances = el.get_instances(args, ["", ""], arrays)
+        instances, *_ = el.get_instances(args, ["", ""], arrays)
         assert instances[0] == []
         assert instances[-1] == []
 
     def test_three_tokens_returns_three_lists(self):
         args = make_args()
         arrays = self._make_arrays()
-        instances = el.get_instances(args, ["line one zero", "line one one", "line two zero"], arrays)
+        instances, *_ = el.get_instances(args, ["line one zero", "line one one", "line two zero"], arrays)
         assert len(instances) == 3
         assert isinstance(instances[1], list)
+
+    def test_start_fragment_embedded_fallback_finds_match(self):
+        # Full start token includes a non-book prefix; sub-fragment from the right matches.
+        args = make_args()
+        arrays = [["the quick brown fox ran"]]
+        tokens = ["narrator said the quick brown fox ran", "brown fox ran"]
+        instances, *_ = el.get_instances(args, tokens, arrays)
+        assert len(instances[0]) > 0
+
+    def test_start_fragment_embedded_fallback_updates_effective_token(self):
+        # Effective token for the start fragment is updated to the sub-fragment so that
+        # get_trim_parameters finds the exact start position in the book line.
+        args = make_args()
+        arrays = [["the quick brown fox ran"]]
+        original = "narrator said the quick brown fox ran"
+        instances, eff_tokens, _, _ = el.get_instances(args, [original, "brown fox ran"], arrays)
+        assert eff_tokens[0] != original
+        assert "narrator" not in eff_tokens[0]
+
+    def test_start_fragment_embedded_fallback_extracts_prefix(self):
+        args = make_args()
+        arrays = [["the quick brown fox ran"]]
+        instances, _, start_prefix, _ = el.get_instances(
+            args, ["narrator said the quick brown fox ran", "brown fox ran"], arrays)
+        assert "narrator" in start_prefix
+        assert "said" in start_prefix
+
+    def test_end_fragment_embedded_fallback_finds_match(self):
+        # Full end token includes a non-book suffix; sub-fragment from the left matches.
+        args = make_args()
+        arrays = [["jumped over the fence"]]
+        tokens = ["jumped over", "jumped over the fence narrator remarked"]
+        instances, *_ = el.get_instances(args, tokens, arrays)
+        assert len(instances[-1]) > 0
+
+    def test_end_fragment_embedded_fallback_preserves_original_token(self):
+        # Effective token for the end fragment is kept as original so that
+        # get_trim_parameters' first_case fallback handles paraphrased endings correctly.
+        args = make_args()
+        arrays = [["jumped over the fence"]]
+        original = "jumped over the fence narrator remarked"
+        instances, eff_tokens, _, _ = el.get_instances(args, ["jumped over", original], arrays)
+        assert eff_tokens[-1] == original
+
+    def test_end_fragment_embedded_fallback_extracts_suffix(self):
+        args = make_args()
+        arrays = [["jumped over the fence"]]
+        instances, _, _, end_suffix = el.get_instances(
+            args, ["jumped over", "jumped over the fence narrator remarked"], arrays)
+        assert "narrator" in end_suffix
+        assert "remarked" in end_suffix
+
+    def test_no_prefix_suffix_without_fallback(self):
+        # When both tokens match directly, prefix and suffix are empty.
+        args = make_args()
+        arrays = [["line one zero", "line two zero"]]
+        _, _, start_prefix, end_suffix = el.get_instances(
+            args, ["line one zero", "line two zero"], arrays)
+        assert start_prefix == ""
+        assert end_suffix == ""
+
+    def test_embedded_fallback_no_match_returns_empty(self):
+        # When even sub-fragments find nothing, instances remain empty.
+        args = make_args()
+        arrays = [["completely different content here"]]
+        tokens = ["narrator said absolutely nothing relevant", "also nothing relevant here at all"]
+        instances, *_ = el.get_instances(args, tokens, arrays)
+        assert instances[0] == []
+        assert instances[-1] == []
+
+    def test_middle_fragment_no_fallback(self):
+        # The embedded fallback only applies to first and last tokens, not middle ones.
+        args = make_args()
+        arrays = [["line one zero", "line one one", "line two zero"]]
+        tokens = ["line one zero", "narrator said nothing", "line two zero"]
+        instances, *_ = el.get_instances(args, tokens, arrays)
+        assert instances[1] == []
 
 
 # ===========================================================================

@@ -11,10 +11,6 @@ import re
 from book_functions import prepare_ebooks, get_heading, parse_xhtml, get_tag_action, do_book_binding
 from search import lookup_fragments, clean_fragment
 
-# TODO Right now we're just handling whole line-for-line substitutions, but we should later add
-# functionality for partial-line substitutions - i.e. ones where one side of the quote is bounded
-# by original text.
-
 """
 TODO (second pass, after middle-fragment filtering): if start fragment is empty/weak, use a middle fragment as a positional anchor (like prev) to locate the end, then back up for context.
 
@@ -40,9 +36,6 @@ some options of common ways they might be failing. (E.g. weird added punctuation
 -> Add a tag for works with only short fragments (where they would frequently fall into the ignored category) to alter length considerations to still
     cover most of the breadth of fragments.
 -> Add a tag for ignoring speech marks and other extraneous punctuation, so that only alphanumeric characters and .,?! are considered.
--> Add a mode with -e where we will consider the embedded case as well. Alternatively, just check for embedded case for cases where the quote isn't found.
-    It's only applicable then, anyway.
-
 -> Figure out getting ebooklib css working.
 -> Revisit how deeply to go into tags so we don't lose whole-line markings of stuff like italics for quote lines.
 
@@ -83,7 +76,7 @@ def get_args():
     parser.add_argument("fic_filename")
     parser.add_argument("book_filename")
     parser.add_argument("-v", "--verbose", help="Show internal processing.", action="store_true")
-    parser.add_argument("-p", "--punctuation", help="Ignore punctuation in fragment comparisons.", action="store_true")
+    parser.add_argument("-p", "--punctuation", help="Ignore punctuation in short fragment comparisons (1-3 words). Punctuation is already ignored for longer fragments by default.", action="store_true")
     args = parser.parse_args()
     return args
 
@@ -201,27 +194,26 @@ def do_ellipses(args, item, book_arrays, soup):
         do_print(args, f"Current Chapter: {chapter}")
         tokens = get_fragments(args, sentence, regex)
         do_print(args, f"Tokens: {tokens}")
-        instances = get_instances(args, tokens, book_arrays)
+        instances, tokens, start_prefix, end_suffix = get_instances(args, tokens, book_arrays)
         do_print(args, f"Instances: {instances}")
         if no_instances(instances[0]) and no_instances(instances[-1]):
             do_print(args, f"Not Found: {sentence}")
             final.append(line)
             continue
 
-        # Note: we will only really need to pass sentence into assemble line if we are
-        # Considering the embedded case.
         final_lines, _, new_prev = assemble_line(args, book_arrays, instances, chapter, tokens, line, prev)
         if final_lines == None:
             final.append(line)
             continue
         prev = new_prev
 
-        # Notes for Embedded Case:
-        # Let us imagine we have found the right 
-        # Sub into the ellipsis part of the thing, so you have <start><fragment><end>
-        # re.sub("[ ]?[\[]?([.][.][.]+|…)[\]]?[ ]?", fragment, blahhhhGH)
-
-        for p_line in final_lines:
+        assembled = list(final_lines)
+        if start_prefix:
+            assembled[0] = start_prefix + " " + assembled[0]
+        if end_suffix:
+            assembled[-1] = assembled[-1] + " " + end_suffix
+        do_print(args, f"FINAL: {assembled}")
+        for p_line in assembled:
             full_line = tags[0] + p_line + tags[1]
             final.append(full_line)
 
@@ -254,7 +246,7 @@ def determine_chapter(args, lines, book_arrays):
         do_print(args, "---")
         tokens = get_fragments(args, sentence, regex)
 
-        instances = get_instances(args, tokens, book_arrays)
+        instances, tokens, _, _ = get_instances(args, tokens, book_arrays)
         if no_instances(instances[0]) and no_instances(instances[-1]):
             do_print(args, f"Not Found: {sentence}")
             continue
@@ -736,12 +728,44 @@ def find_common_chapters(start_instances, finish_instances):
 
 def get_instances(args, tokens, book_arrays):
     instances = []
-    for token in tokens:
+    effective_tokens = list(tokens)
+    start_prefix = ""
+    end_suffix = ""
+    for i, token in enumerate(tokens):
         if token != "":
-            instances.append(lookup_fragments(args, token, book_arrays))
+            insts = lookup_fragments(args, token, book_arrays)
+            if not insts and (i == 0 or i == len(tokens) - 1):
+                # Embedded case: non-book text on the outer edge of the fragment.
+                # Grow sub-fragments outward from the ellipsis end; the first failure
+                # marks the non-book boundary, so use the last successful match.
+                # For the start fragment the non-book prefix is at the front, so we
+                # take last-N words; for the end fragment the suffix is at the back,
+                # so we take first-N words.
+                # Start: update effective_tokens so trim finds the exact start position
+                # in the book line. End: keep the original token so get_trim_parameters'
+                # first_case fallback handles paraphrased endings correctly.
+                is_start = (i == 0)
+                words = token.split()
+                last_insts, last_sub = [], None
+                for n in range(2, len(words)):
+                    sub = " ".join(words[-n:] if is_start else words[:n])
+                    candidate = lookup_fragments(args, sub, book_arrays)
+                    if candidate:
+                        last_insts, last_sub = candidate, sub
+                    else:
+                        break
+                if last_insts:
+                    insts = last_insts
+                    n_sub = len(last_sub.split())
+                    if is_start:
+                        effective_tokens[i] = last_sub
+                        start_prefix = " ".join(words[:-n_sub])
+                    else:
+                        end_suffix = " ".join(words[n_sub:])
+            instances.append(insts)
         else:
             instances.append([])
-    return instances
+    return instances, effective_tokens, start_prefix, end_suffix
 
 def list_to_string(lines):
     string = ""
