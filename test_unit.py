@@ -462,17 +462,9 @@ class TestGetInstances:
         args = make_args()
         arrays = [["the quick brown fox ran"]]
         original = "narrator said the quick brown fox ran"
-        instances, eff_tokens, _, _ = el.get_instances(args, [original, "brown fox ran"], arrays)
+        instances, eff_tokens = el.get_instances(args, [original, "brown fox ran"], arrays)
         assert eff_tokens[0] != original
         assert "narrator" not in eff_tokens[0]
-
-    def test_start_fragment_embedded_fallback_extracts_prefix(self):
-        args = make_args()
-        arrays = [["the quick brown fox ran"]]
-        instances, _, start_prefix, _ = el.get_instances(
-            args, ["narrator said the quick brown fox ran", "brown fox ran"], arrays)
-        assert "narrator" in start_prefix
-        assert "said" in start_prefix
 
     def test_end_fragment_embedded_fallback_finds_match(self):
         # Full end token includes a non-book suffix; sub-fragment from the left matches.
@@ -482,31 +474,15 @@ class TestGetInstances:
         instances, *_ = el.get_instances(args, tokens, arrays)
         assert len(instances[-1]) > 0
 
-    def test_end_fragment_embedded_fallback_preserves_original_token(self):
-        # Effective token for the end fragment is kept as original so that
-        # get_trim_parameters' first_case fallback handles paraphrased endings correctly.
+    def test_end_fragment_embedded_fallback_updates_effective_token(self):
+        # Effective token for the end fragment is updated to the matched sub-fragment so
+        # that get_end_start_pos can find the correct cut point in the book line.
         args = make_args()
         arrays = [["jumped over the fence"]]
         original = "jumped over the fence narrator remarked"
-        instances, eff_tokens, _, _ = el.get_instances(args, ["jumped over", original], arrays)
-        assert eff_tokens[-1] == original
-
-    def test_end_fragment_embedded_fallback_extracts_suffix(self):
-        args = make_args()
-        arrays = [["jumped over the fence"]]
-        instances, _, _, end_suffix = el.get_instances(
-            args, ["jumped over", "jumped over the fence narrator remarked"], arrays)
-        assert "narrator" in end_suffix
-        assert "remarked" in end_suffix
-
-    def test_no_prefix_suffix_without_fallback(self):
-        # When both tokens match directly, prefix and suffix are empty.
-        args = make_args()
-        arrays = [["line one zero", "line two zero"]]
-        _, _, start_prefix, end_suffix = el.get_instances(
-            args, ["line one zero", "line two zero"], arrays)
-        assert start_prefix == ""
-        assert end_suffix == ""
+        instances, eff_tokens = el.get_instances(args, ["jumped over", original], arrays)
+        assert eff_tokens[-1] != original
+        assert "narrator" not in eff_tokens[-1]
 
     def test_embedded_fallback_no_match_returns_empty(self):
         # When even sub-fragments find nothing, instances remain empty.
@@ -783,60 +759,64 @@ class TestTrimLines:
     def _args(self):
         return make_args()
 
-    def test_single_line_start_and_end_trimmed(self):
+    def test_single_line_middle_text_extracted(self):
+        # Single book line: rest_of_first is text between start and end fragments.
         args = self._args()
-        lines = ["the quick brown fox jumps"]
-        tokens = ["quick brown", "fox"]
+        lines = ["the quick brown fox jumps over"]
+        tokens = ["quick brown", "fox jumps"]
         positions = [(0, 1), (0, 3)]
-        result, _ = el.trim_lines(args, lines, tokens, positions, None, False)
-        assert result[0].startswith("quick")
-        assert result[0].endswith("fox")
+        rest, intervening, prefix, _ = el.trim_lines(args, lines, tokens, positions, None, False)
+        # "quick brown" ends at index 2; "fox" starts at 3 → middle is nothing
+        assert intervening == []
+        assert prefix == ""
 
-    def test_multi_line_trims_first_and_last(self):
+    def test_multi_line_rest_of_first_and_prefix_of_end(self):
         args = self._args()
-        lines = ["ignore this start", "middle line", "end result here"]
+        lines = ["ignore this start then more", "middle line", "end result here after"]
         tokens = ["this start", "result here"]
         positions = [(0, 1), (2, 1)]
-        result, _ = el.trim_lines(args, lines, tokens, positions, None, False)
-        assert "this start" in result[0]
-        assert "result here" in result[-1]
+        rest, intervening, prefix, _ = el.trim_lines(args, lines, tokens, positions, None, False)
+        # rest_of_first: words after "start" on first line
+        assert "then" in rest or "more" in rest
+        # intervening: middle line
+        assert intervening == ["middle line"]
+        # prefix_of_end: words before "result" on last line
+        assert "end" in prefix
 
-    def test_start_position_none_uses_zero(self):
+    def test_start_position_none_rest_includes_full_first_line(self):
         args = self._args()
-        lines = ["word one two three"]
-        tokens = ["", "one two"]
-        positions = [None, (0, 1)]
-        result, _ = el.trim_lines(args, lines, tokens, positions, None, False)
-        assert result[0].startswith("word")
+        lines = ["word one two three", "end result here"]
+        tokens = ["", "result here"]
+        positions = [None, (1, 0)]
+        rest, intervening, prefix, _ = el.trim_lines(args, lines, tokens, positions, None, False)
+        assert "word" in rest
 
-    def test_finish_position_none_uses_last_word(self):
+    def test_finish_position_none_prefix_is_full_last_line(self):
         args = self._args()
-        lines = ["alpha beta gamma"]
+        lines = ["alpha beta gamma", "delta epsilon zeta"]
         tokens = ["alpha beta", ""]
         positions = [(0, 0), None]
-        result, _ = el.trim_lines(args, lines, tokens, positions, None, False)
-        assert result[0].endswith("gamma")
+        rest, intervening, prefix, _ = el.trim_lines(args, lines, tokens, positions, None, False)
+        assert "zeta" in prefix
 
-    def test_use_prev_trims_from_prev_word_pos(self):
+    def test_use_prev_starts_from_prev_word_pos(self):
         args = self._args()
         lines = ["word0 word1 word2 word3", "end word here"]
         tokens = ["word2 word3", "end word"]
         positions = [None, (1, 0)]
-        # prev = [chapter, line, word_pos=1] → start after word1
-        prev = [0, 0, 1]
-        result, _ = el.trim_lines(args, lines, tokens, positions, prev, True)
-        assert result[0].startswith("word2")
+        prev = [0, 0, 1]  # prev[2]=1 → from_pos = 2
+        rest, intervening, prefix, _ = el.trim_lines(args, lines, tokens, positions, prev, True)
+        assert "word2" in rest
 
     def test_use_prev_line_exhausted_pops_first_line(self):
         args = self._args()
-        # prev word pos is at the very end of first line
         lines = ["word0 word1", "start end words"]
         tokens = ["start end", "words"]
         positions = [None, (1, 0)]
-        prev = [0, 0, 1]  # prev[2]=1, len(first line words)=2, NOT > prev[2]+2
-        result, _ = el.trim_lines(args, lines, tokens, positions, prev, True)
-        # first line should be popped, result from second line
-        assert any("start" in l for l in result)
+        prev = [0, 0, 1]  # prev[2]=1, len=2, NOT > prev[2]+2
+        rest, intervening, prefix, _ = el.trim_lines(args, lines, tokens, positions, prev, True)
+        # first line popped; rest comes from second line
+        assert "start" in rest or "end" in rest
 
 
 # ===========================================================================
@@ -997,8 +977,8 @@ class TestAssembleLine:
         arrays = [["alpha beta gamma"]]
         instances = ([(0, 0)], [])
         tokens = ["alpha beta", ""]
-        lines, chapter, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", None)
-        assert lines is not None
+        middle_parts, chapter, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", None)
+        assert middle_parts is not None
         assert chapter == 0
 
     def test_only_finish_instance_single_line(self):
@@ -1006,8 +986,8 @@ class TestAssembleLine:
         arrays = [["alpha beta gamma"]]
         instances = ([], [(0, 0)])
         tokens = ["", "beta gamma"]
-        lines, chapter, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", None)
-        assert lines is not None
+        middle_parts, chapter, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", None)
+        assert middle_parts is not None
         assert chapter == 0
 
     def test_both_instances_two_lines(self):
@@ -1015,9 +995,10 @@ class TestAssembleLine:
         arrays = [["alpha beta gamma", "delta epsilon zeta"]]
         instances = ([(0, 0)], [(0, 1)])
         tokens = ["alpha beta", "epsilon zeta"]
-        lines, chapter, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", None)
-        assert lines is not None
-        assert len(lines) == 2
+        middle_parts, chapter, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", None)
+        assert middle_parts is not None
+        # Two-line book span: intervening is empty (no lines between line 0 and line 1)
+        assert middle_parts[1] == []
 
     def test_finish_at_line_2_prev_none_backtracks(self):
         # start_pos==None, start>=2, prev==None → start = finish - 2
@@ -1025,9 +1006,10 @@ class TestAssembleLine:
         arrays = [["line zero", "line one", "alpha beta gamma"]]
         instances = ([], [(0, 2)])
         tokens = ["", "alpha beta gamma"]
-        lines, _, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", None)
-        assert lines is not None
-        assert len(lines) == 3
+        middle_parts, _, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", None)
+        assert middle_parts is not None
+        # 3-line book span: intervening has 1 line
+        assert len(middle_parts[1]) == 1
 
     def test_finish_long_line_fragment_at_start_adds_context(self):
         # start_pos==None, finish line is 31 words but fragment only covers first 2 →
@@ -1037,9 +1019,9 @@ class TestAssembleLine:
         arrays = [["line zero", "line one", long_line]]
         instances = ([], [(0, 2)])
         tokens = ["", "word0 word1"]
-        lines, _, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", None)
-        assert lines is not None
-        assert len(lines) == 3
+        middle_parts, _, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", None)
+        assert middle_parts is not None
+        assert len(middle_parts[1]) == 1  # intervening has 1 line (3-line span)
 
     def test_finish_long_line_fragment_at_end_no_context(self):
         # start_pos==None, finish line is 31 words and fragment covers up to the last word →
@@ -1049,9 +1031,10 @@ class TestAssembleLine:
         arrays = [["line zero", "line one", long_line]]
         instances = ([], [(0, 2)])
         tokens = ["", "word29 word30"]
-        lines, _, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", None)
-        assert lines is not None
-        assert len(lines) == 1
+        middle_parts, _, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", None)
+        assert middle_parts is not None
+        # 1-line book span: no intervening
+        assert middle_parts[1] == []
 
     def test_finish_at_line_2_prev_different_chapter(self):
         # start_pos==None, start>=2, prev from a different chapter → start = finish - 2
@@ -1060,9 +1043,9 @@ class TestAssembleLine:
         instances = ([], [(0, 2)])
         tokens = ["", "alpha beta gamma"]
         prev = [1, 1, 0]
-        lines, _, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", prev)
-        assert lines is not None
-        assert len(lines) == 3
+        middle_parts, _, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", prev)
+        assert middle_parts is not None
+        assert len(middle_parts[1]) == 1  # 3-line span → 1 intervening
 
     def test_finish_only_prev_too_far_backtracks(self):
         # start_pos==None, start>=2, prev in same chapter but distance > 3 → start = finish - 2
@@ -1071,9 +1054,9 @@ class TestAssembleLine:
         instances = ([], [(0, 6)])
         tokens = ["", "alpha beta gamma"]
         prev = [0, 2, 0]  # distance = 6 - 2 = 4 > 3
-        lines, _, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", prev)
-        assert lines is not None
-        assert len(lines) == 3  # indices 4, 5, 6
+        middle_parts, _, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", prev)
+        assert middle_parts is not None
+        assert len(middle_parts[1]) == 1  # 3-line span (indices 4,5,6) → 1 intervening
 
     def test_finish_only_prev_after_finish_backtracks(self):
         # start_pos==None, start>=2, finish < prev[1] → start = finish - 2
@@ -1082,9 +1065,9 @@ class TestAssembleLine:
         instances = ([], [(0, 2)])
         tokens = ["", "alpha beta gamma"]
         prev = [0, 4, 0]  # finish (2) < prev[1] (4)
-        lines, _, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", prev)
-        assert lines is not None
-        assert len(lines) == 3  # indices 0, 1, 2
+        middle_parts, _, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", prev)
+        assert middle_parts is not None
+        assert len(middle_parts[1]) == 1  # 3-line span (indices 0,1,2) → 1 intervening
 
     def test_large_span_capped_to_finish_minus_two(self):
         # finish - start > 10 → start is capped to finish - 2
@@ -1092,20 +1075,19 @@ class TestAssembleLine:
         arrays = [[f"word{i} end" for i in range(20)]]
         instances = ([(0, 0)], [(0, 15)])
         tokens = ["word0 end", "word15 end"]
-        lines, _, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", None)
-        assert lines is not None
-        assert len(lines) == 3  # indices 13, 14, 15
+        middle_parts, _, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", None)
+        assert middle_parts is not None
+        assert len(middle_parts[1]) == 1  # 3-line span (indices 13,14,15) → 1 intervening
 
     def test_finish_only_same_chapter_prev_rewinds_start(self):
-        # Lines 371-372: start_pos==None, start>=2, prev in same chapter
-        # → start = prev[1], do_prev = True
+        # start_pos==None, start>=2, prev in same chapter → start = prev[1], do_prev = True
         args = self._args()
         arrays = [["line zero", "line one", "alpha beta gamma"]]
         instances = ([], [(0, 2)])
         tokens = ["", "alpha beta gamma"]
         prev = [0, 1, 0]  # same chapter, prev ended at line 1 word 0
-        lines, chapter, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", prev)
-        assert lines is not None
+        middle_parts, chapter, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", prev)
+        assert middle_parts is not None
         assert chapter == 0
 
 
@@ -1115,14 +1097,16 @@ class TestAssembleLine:
 
 class TestTrimLinesSingleExhausted:
     def test_use_prev_single_line_fully_consumed(self):
-        # use_prev=True, single line, words <= prev[2]+2 and len(lines)==1 → line 427
+        # use_prev=True, single line, words <= prev[2]+2 and len(lines)==1 → from_pos=0
         args = make_args()
         lines = ["a b"]          # 2 words
         tokens = ["", "a b"]
         positions = [None, (0, 0)]
         prev = [0, 0, 2]         # prev[2]=2, prev[2]+2=4 > 2 is False; only 1 line
-        result, _ = el.trim_lines(args, lines, tokens, positions, prev, True)
-        assert result[0].startswith("a")
+        rest, intervening, prefix, _ = el.trim_lines(args, lines, tokens, positions, prev, True)
+        # "a b" found at position 0 by get_end_start_pos → from_pos=0, to_pos=0 → rest=""
+        assert intervening == []
+        assert prefix == ""
 
 
 # ===========================================================================

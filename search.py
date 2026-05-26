@@ -73,7 +73,10 @@ def clean_fragment(args, line, modelist):
 
 
     if "total" in modelist or "case" in modelist or (args.punctuation and "punc" not in modelist):
-        # Use re.findall() to split into tokens of just [A-Za-z0-9], stripping out punctuation.
+        # Normalise dashes and the horizontal ellipsis character to spaces so
+        # adjacent words don't merge (e.g. "sword—Mr." → "sword Mr", "Maybe…I" → "Maybe I").
+        string = string.replace("…", " ").replace("—", " ").replace("–", " ").replace("--", " ")
+        # Strip non-alphanumeric characters, keeping spaces.
         tokens = []
         for letter in string:
             if letter.isalnum() or letter == " ":

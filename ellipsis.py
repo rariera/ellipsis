@@ -39,6 +39,9 @@ some options of common ways they might be failing. (E.g. weird added punctuation
 -> Figure out getting ebooklib css working.
 -> Revisit how deeply to go into tags so we don't lose whole-line markings of stuff like italics for quote lines.
 
+-> Once the chapter has been properly determined, we could run all the searches first just on that determined chapter - we'd only have to do a complete
+search if there's no valid fragment found in the chosen chapter.
+
 """
 
 
@@ -188,30 +191,39 @@ def do_ellipses(args, item, book_arrays, soup):
         tags = get_tags(line)
         sentence = clean_fragment(args, line, ["punc", "tags"])
 
+        # Split sentence on ellipsis to get the verbatim fic text framing the gap.
+        ellipsis_parts = re.split(regex, sentence)
+        fic_pre = ellipsis_parts[0].strip() if ellipsis_parts else ""
+        fic_post = ellipsis_parts[-1].strip() if len(ellipsis_parts) > 1 else ""
+
         do_print(args, "")
         do_print(args, "")
         do_print(args, "===")
         do_print(args, f"Current Chapter: {chapter}")
         tokens = get_fragments(args, sentence, regex)
         do_print(args, f"Tokens: {tokens}")
-        instances, tokens, start_prefix, end_suffix = get_instances(args, tokens, book_arrays)
+        instances, tokens = get_instances(args, tokens, book_arrays)
         do_print(args, f"Instances: {instances}")
         if no_instances(instances[0]) and no_instances(instances[-1]):
             do_print(args, f"Not Found: {sentence}")
             final.append(line)
             continue
 
-        final_lines, _, new_prev = assemble_line(args, book_arrays, instances, chapter, tokens, line, prev)
-        if final_lines == None:
+        middle_parts, _, new_prev = assemble_line(args, book_arrays, instances, chapter, tokens, line, prev)
+        if middle_parts is None:
             final.append(line)
             continue
         prev = new_prev
 
-        assembled = list(final_lines)
-        if start_prefix:
-            assembled[0] = start_prefix + " " + assembled[0]
-        if end_suffix:
-            assembled[-1] = assembled[-1] + " " + end_suffix
+        rest_of_first, intervening, prefix_of_end = middle_parts
+        first_parts = [p for p in [fic_pre, rest_of_first] if p]
+        last_parts = [p for p in [prefix_of_end, fic_post] if p]
+
+        if not intervening:
+            assembled = [" ".join(first_parts + last_parts)]
+        else:
+            assembled = [" ".join(first_parts)] + list(intervening) + [" ".join(last_parts)]
+
         do_print(args, f"FINAL: {assembled}")
         for p_line in assembled:
             full_line = tags[0] + p_line + tags[1]
@@ -246,13 +258,13 @@ def determine_chapter(args, lines, book_arrays):
         do_print(args, "---")
         tokens = get_fragments(args, sentence, regex)
 
-        instances, tokens, _, _ = get_instances(args, tokens, book_arrays)
+        instances, tokens = get_instances(args, tokens, book_arrays)
         if no_instances(instances[0]) and no_instances(instances[-1]):
             do_print(args, f"Not Found: {sentence}")
             continue
 
-        final_lines, given_chapter, new_prev = assemble_line(args, book_arrays, instances, get_biggest_key(chapters), tokens, sentence, prev)
-        if final_lines == None:
+        middle_parts, given_chapter, new_prev = assemble_line(args, book_arrays, instances, get_biggest_key(chapters), tokens, sentence, prev)
+        if middle_parts is None:
             continue
         if given_chapter != -1:
             chapters = add_to_key(chapters, given_chapter)
@@ -383,65 +395,82 @@ def assemble_line(args, arrays, instances, chapter_index, tokens, initial_line, 
     if final_lines == []:
         do_print(args, "Aborted: empty token(s).")
         return None, -1, None
-    final_lines, prev_pos = trim_lines(args, final_lines, tokens, [start_pos, finish_pos], prev, do_prev)
-    do_print(args, f"POST-TRIM: {final_lines}")
+    rest_of_first, intervening, prefix_of_end, prev_pos = trim_lines(args, final_lines, tokens, [start_pos, finish_pos], prev, do_prev)
+    do_print(args, f"POST-TRIM: {(rest_of_first, intervening, prefix_of_end)}")
     do_print(args, "")
     prev = [chapter, finish, prev_pos]
 
-    return final_lines, chapter, prev
+    return (rest_of_first, intervening, prefix_of_end), chapter, prev
 
 def trim_lines(args, final_lines, tokens, positions, prev, use_prev):
+    """Returns (rest_of_first, intervening, prefix_of_end, prev_pos).
+
+    rest_of_first: book text after the start fragment on the first line.
+    intervening:   middle book lines unchanged.
+    prefix_of_end: book text before the end fragment on the last line.
+    prev_pos:      word index of end of end fragment in the last line (for prev tracking).
+    """
     do_print(args, f"Start Pos: {positions[0]}.")
     do_print(args, f"Finish Pos: {positions[1]}.")
-    length = len(final_lines) 
-
-    final_starting_pos = None
-    final_finishing_pos = None
+    length = len(final_lines)
 
     start_fragment = tokens[0]
     finish_fragment = tokens[-1]
     frag_start_words = start_fragment.split(" ")
     frag_finish_words = finish_fragment.split(" ")
 
-    # Do start.
     complete_start_words = final_lines[0].split(" ")
-    # Use prev in cases where start is not given.
+
+    # Determine from_pos: first word of middle (= one past end of start fragment).
     if use_prev:
         if len(complete_start_words) > prev[2] + 2:
-            final_starting_pos = prev[2] + 1
+            from_pos = prev[2] + 1
         elif len(final_lines) > 1:
-            # The previous sentence had finished up that line.
             final_lines.pop(0)
             length = len(final_lines)
             complete_start_words = final_lines[0].split(" ")
-            final_starting_pos = 0
+            from_pos = 0
         else:
-            final_starting_pos = 0 
+            from_pos = 0
+    elif positions[0] is None:
+        from_pos = 0
     else:
-        if positions[0] == None:
-            final_starting_pos = 0
-        else:
-            final_starting_pos, _ = get_trim_parameters(args, complete_start_words, frag_start_words)
+        _, end_of_start = get_trim_parameters(args, complete_start_words, frag_start_words)
+        from_pos = end_of_start + 1
 
-
-    final_first_words = complete_start_words[final_starting_pos:]
-    final_first_line = " ".join(final_first_words)
-    final_lines[0] = final_first_line
-
+    # Determine where end fragment starts in last line, and prev_pos.
     complete_finish_words = final_lines[length - 1].split(" ")
-    if positions[1] == None:
+    if finish_fragment:
+        start_of_end = get_end_start_pos(args, complete_finish_words, frag_finish_words)
+        if start_of_end == len(complete_finish_words):
+            start_of_end = None  # not found
+    else:
+        start_of_end = None
+
+    if positions[1] is None:
         final_finishing_pos = len(complete_finish_words) - 1
     else:
         _, final_finishing_pos = get_trim_parameters(args, complete_finish_words, frag_finish_words)
-    
-    final_last_words = complete_finish_words[:final_finishing_pos + 1]
-    final_last_line = " ".join(final_last_words)
-    final_lines[length - 1] = final_last_line
 
     if length == 1:
-        return final_lines, final_finishing_pos + final_starting_pos
+        # Single book line: middle text sits between end of start fragment and start of end fragment.
+        if start_of_end is not None:
+            to_pos = start_of_end
+        else:
+            to_pos = len(complete_start_words)
+        middle_words = complete_start_words[from_pos:to_pos]
+        rest_of_first = " ".join(middle_words)
+        prev_pos = final_finishing_pos + (from_pos - 1 if from_pos > 0 else 0)
+        return rest_of_first, [], "", prev_pos
     else:
-        return final_lines, final_finishing_pos
+        rest_of_first = " ".join(complete_start_words[from_pos:])
+        intervening = list(final_lines[1:length - 1])
+        if start_of_end is not None:
+            prefix_of_end = " ".join(complete_finish_words[:start_of_end])
+        else:
+            prefix_of_end = " ".join(complete_finish_words)
+        prev_pos = final_finishing_pos
+        return rest_of_first, intervening, prefix_of_end, prev_pos
 
 def get_trim_parameters(args, complete_words, fragment_words):
     first_case = None
@@ -462,6 +491,62 @@ def get_trim_parameters(args, complete_words, fragment_words):
         return first_case, len(complete_words) - 1
     else:
         return 0, len(complete_words) - 1
+
+def get_end_start_pos(args, complete_words, fragment_words):
+    """Find where fragment_words starts in complete_words using total-mode comparison.
+    Returns the index into complete_words, or len(complete_words) if not found.
+
+    Operates on the whole line rather than word-by-word so that em-dash compounds
+    like 'sword—Mr.' split into two tokens instead of merging to 'swordMr'."""
+    # Clean each fragment word; a single fic word may expand to multiple tokens (e.g. after '--').
+    clean_frag_tokens = []
+    for fw in fragment_words:
+        clean_frag_tokens.extend(clean_fragment(args, fw, ["total"]).split())
+    clean_frag_tokens = [w for w in clean_frag_tokens if w]
+    if not clean_frag_tokens:
+        return len(complete_words)
+
+    # Clean the whole book line as one string so em-dash compounds split correctly.
+    clean_line_tokens = clean_fragment(args, " ".join(complete_words), ["total"]).split()
+
+    # Find the fragment token sequence in the line tokens.
+    # The last fragment token is matched as a prefix to handle truncated possessives
+    # (e.g. fic "Kronos'" cleans to "kronos"; book "Kronos's" cleans to "kronoss") and
+    # cut-off words ("toward" vs "towards", "was" vs "wasn't").
+    first_token = clean_frag_tokens[0]
+    last_idx = len(clean_frag_tokens) - 1
+    match_pos = None
+    for i, token in enumerate(clean_line_tokens):
+        if token != first_token:
+            continue
+        match = True
+        for j in range(len(clean_frag_tokens)):
+            if i + j >= len(clean_line_tokens):
+                match = False
+                break
+            line_token = clean_line_tokens[i + j]
+            frag_token = clean_frag_tokens[j]
+            if j == last_idx:
+                if not line_token.startswith(frag_token):
+                    match = False
+            elif line_token != frag_token:
+                match = False
+                break
+        if match:
+            match_pos = i
+            break
+
+    if match_pos is None:
+        return len(complete_words)
+
+    # Map the clean-token position back to an original word index.
+    token_count = 0
+    for k, orig_word in enumerate(complete_words):
+        n_toks = len(clean_fragment(args, orig_word, ["total"]).split())
+        if token_count + n_toks > match_pos:
+            return k
+        token_count += n_toks
+    return len(complete_words)
 
 # TODO get this to skip empty strings that are just punctuation in our comparisons, in order to eliminate uneven punctuation cases.
 # Alternatively, just have an index j for the comp index and only increment it when
@@ -729,21 +814,15 @@ def find_common_chapters(start_instances, finish_instances):
 def get_instances(args, tokens, book_arrays):
     instances = []
     effective_tokens = list(tokens)
-    start_prefix = ""
-    end_suffix = ""
     for i, token in enumerate(tokens):
         if token != "":
             insts = lookup_fragments(args, token, book_arrays)
             if not insts and (i == 0 or i == len(tokens) - 1):
                 # Embedded case: non-book text on the outer edge of the fragment.
-                # Grow sub-fragments outward from the ellipsis end; the first failure
-                # marks the non-book boundary, so use the last successful match.
-                # For the start fragment the non-book prefix is at the front, so we
-                # take last-N words; for the end fragment the suffix is at the back,
-                # so we take first-N words.
-                # Start: update effective_tokens so trim finds the exact start position
-                # in the book line. End: keep the original token so get_trim_parameters'
-                # first_case fallback handles paraphrased endings correctly.
+                # Grow sub-fragments outward from the ellipsis end; first failure marks
+                # the boundary, so use the last successful match.
+                # Start: take last-N words. End: take first-N words.
+                # Update effective_tokens for both so trim finds the correct book position.
                 is_start = (i == 0)
                 words = token.split()
                 last_insts, last_sub = [], None
@@ -756,16 +835,11 @@ def get_instances(args, tokens, book_arrays):
                         break
                 if last_insts:
                     insts = last_insts
-                    n_sub = len(last_sub.split())
-                    if is_start:
-                        effective_tokens[i] = last_sub
-                        start_prefix = " ".join(words[:-n_sub])
-                    else:
-                        end_suffix = " ".join(words[n_sub:])
+                    effective_tokens[i] = last_sub
             instances.append(insts)
         else:
             instances.append([])
-    return instances, effective_tokens, start_prefix, end_suffix
+    return instances, effective_tokens
 
 def list_to_string(lines):
     string = ""
