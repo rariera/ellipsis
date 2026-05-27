@@ -13,7 +13,7 @@ COMPLETE = 2
 
 special = ["?xml", "!DOCTYPE", "html", "head", "body", "div"]
 
-def prepare_ebooks(fic_filename, book_filename):
+def prepare_ebooks(fic_filename, book_filename, args=None):
     fic_epub = epub.read_epub(fic_filename) # This is the reading-the-books fic.
     book_epub = epub.read_epub(book_filename) # This is the book reference material.
 
@@ -24,8 +24,7 @@ def prepare_ebooks(fic_filename, book_filename):
                  if not isinstance(item, epub.EpubNav)]
     book_htmls = book_epub.get_items_of_type(ebooklib.ITEM_DOCUMENT)
 
-    
-    book = make_book_array(book_htmls)
+    book = make_book_array(book_htmls, args)
 
     return output, fic_htmls, book
 

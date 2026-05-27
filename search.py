@@ -7,22 +7,58 @@ import re
 
 title = "testdata/tlt.epub"
 
-def make_book_array(htmls):
+
+class BookArrays:
+    """Book text arrays with pre-cleaned versions for fast lookup.
+
+    Behaves like a plain list[list[str]] via __getitem__/__iter__/__len__
+    so existing code that does arrays[chapter][line] keeps working unchanged.
+    lookup_fragments uses .total and .tags to skip per-call cleaning.
     """
-    arrays = [<list1>, ...], where each internal list is a list of all lines in that html.
+    def __init__(self, raw, total, tags):
+        self.raw = raw      # list[list[str]] original paragraph text
+        self.total = total  # list[list[str]] total-mode cleaned
+        self.tags = tags    # list[list[str]] tags-mode cleaned
+
+    def __getitem__(self, idx):
+        return self.raw[idx]
+
+    def __len__(self):
+        return len(self.raw)
+
+    def __iter__(self):
+        return iter(self.raw)
+
+
+def make_book_array(htmls, args=None):
+    """Build raw and pre-cleaned book arrays from epub HTML items.
+
+    Pre-cleaning at load time means lookup_fragments can compare against
+    already-cleaned strings rather than re-cleaning on every call.
     """
-    arrays = []
+    if args is None:
+        class _DefaultArgs:
+            punctuation = False
+        args = _DefaultArgs()
+
+    raw = []
+    total_clean = []
+    tags_clean = []
 
     for item in htmls:
         soup = BeautifulSoup(item.get_content(), 'html.parser')
-        paras = []
+        raw_paras, total_paras, tags_paras = [], [], []
         for para in soup.find_all("p"):
-            paras.append(para.get_text())
-            
-        arrays.append(paras)
+            text = para.get_text()
+            raw_paras.append(text)
+            total_paras.append(clean_fragment(args, text, ["total"]))
+            tags_paras.append(clean_fragment(args, text, ["tags"]))
+        raw.append(raw_paras)
+        total_clean.append(total_paras)
+        tags_clean.append(tags_paras)
 
-    return arrays
-        
+    return BookArrays(raw, total_clean, tags_clean)
+
 
 def lookup_fragments(args, fragment, arrays, preferred_chapter=None):
     # instances = [ (chap, line) tuples for all matches]
@@ -30,15 +66,22 @@ def lookup_fragments(args, fragment, arrays, preferred_chapter=None):
     long_fragment = len(fragment.split(" ")) > 3
     clean_fragment_str = clean_fragment(args, fragment, ["total"] if long_fragment else ["tags"])
 
+    # Use pre-cleaned arrays when available (BookArrays), otherwise compute per line.
+    precleaned = (arrays.total if long_fragment else arrays.tags) if isinstance(arrays, BookArrays) else None
+
+    def _clean_line(x, y, raw_line):
+        if precleaned is not None:
+            return precleaned[x][y]
+        return clean_fragment(args, raw_line, ["total"] if long_fragment else ["tags"])
+
     # Search the preferred chapter first; return immediately on a hit.
     if preferred_chapter is not None and preferred_chapter != -1:
         for y, line in enumerate(arrays[preferred_chapter]):
+            clean_line = _clean_line(preferred_chapter, y, line)
             if long_fragment:
-                clean_line = clean_fragment(args, line, ["total"])
                 if re.findall(clean_fragment_str, clean_line):
                     instances.append((preferred_chapter, y))
             else:
-                clean_line = clean_fragment(args, line, ["tags"])
                 if clean_fragment_str in clean_line:
                     instances.append((preferred_chapter, y))
         if instances:
@@ -46,21 +89,14 @@ def lookup_fragments(args, fragment, arrays, preferred_chapter=None):
 
     for x, chapter in enumerate(arrays):
         for y, line in enumerate(chapter):
+            clean_line = _clean_line(x, y, line)
             if long_fragment:
-                clean_line = clean_fragment(args, line, ["total"])
-
-                m = re.findall(clean_fragment_str, clean_line)
-                if m == []:
-                    continue
-                else:
+                if re.findall(clean_fragment_str, clean_line):
                     instances.append((x, y))
             else:
-                clean_line = clean_fragment(args, line, ["tags"])
-
                 if clean_fragment_str not in clean_line:
                     continue
-                else:
-                    instances.append((x, y))
+                instances.append((x, y))
 
     return instances
 
@@ -100,11 +136,11 @@ def clean_fragment(args, line, modelist):
                 tokens.append(letter)
 
         string = "".join(tokens)
-    
+
     if "total" in modelist:
         string = string.lower()
-        
-    # Remove any trailing whitespacefrom either end.    
+
+    # Remove any trailing whitespace from either end.
     string = string.strip()
 
     # Remove any extra whitespace.
@@ -118,4 +154,3 @@ def clean_fragment(args, line, modelist):
 # Swap unwanted regex1 for equivalent regex2.
 def substitute(line, regex1, regex2):
     return re.sub(regex1, regex2, line)
-

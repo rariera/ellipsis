@@ -64,7 +64,7 @@ def main():
     ellipsis_filename = get_ellipsis_filename(args.fic_filename)
 
     # fic_htmls, book_arrays are both lists
-    output, fic_htmls, book_arrays = prepare_ebooks(args.fic_filename, args.book_filename)
+    output, fic_htmls, book_arrays = prepare_ebooks(args.fic_filename, args.book_filename, args)
 
     output, toc, spine = process_chapters(args, output, fic_htmls, book_arrays)
 

@@ -23,8 +23,9 @@ from conftest import BOOK_CHAPTERS, BOOK_TITLE, BOOK_AUTHOR, FIC_TITLE, FIC_AUTH
 # ===========================================================================
 
 class TestMakeBookArray:
-    def test_returns_nested_list(self, book_arrays):
-        assert isinstance(book_arrays, list)
+    def test_returns_book_arrays(self, book_arrays):
+        from search import BookArrays
+        assert isinstance(book_arrays, BookArrays)
         assert all(isinstance(ch, list) for ch in book_arrays)
 
     def test_contains_expected_content_chapters(self, book_arrays):
@@ -52,7 +53,8 @@ class TestPrepareEbooks:
         output, fic_htmls, arrays = bf.prepare_ebooks(str(fic_epub_path), str(book_epub_path))
         assert output is not None
         assert fic_htmls is not None
-        assert isinstance(arrays, list)
+        from search import BookArrays
+        assert isinstance(arrays, BookArrays)
 
     def test_output_is_epub_book(self, fic_epub_path, book_epub_path):
         output, _, _ = bf.prepare_ebooks(str(fic_epub_path), str(book_epub_path))
