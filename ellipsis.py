@@ -202,7 +202,7 @@ def do_ellipses(args, item, book_arrays, soup):
         do_print(args, f"Current Chapter: {chapter}")
         tokens = get_fragments(args, sentence, regex)
         do_print(args, f"Tokens: {tokens}")
-        instances, tokens = get_instances(args, tokens, book_arrays)
+        instances, tokens, start_embedded, end_embedded = get_instances(args, tokens, book_arrays, chapter)
         do_print(args, f"Instances: {instances}")
         if no_instances(instances[0]) and no_instances(instances[-1]):
             do_print(args, f"Not Found: {sentence}")
@@ -216,13 +216,40 @@ def do_ellipses(args, item, book_arrays, soup):
         prev = new_prev
 
         rest_of_first, intervening, prefix_of_end = middle_parts
-        first_parts = [p for p in [fic_pre, rest_of_first] if p]
-        last_parts = [p for p in [prefix_of_end, fic_post] if p]
 
-        if not intervening:
-            assembled = [" ".join(first_parts + last_parts)]
+        if not start_embedded and not end_embedded:
+            # Normal case: fic_pre and fic_post are book fragments, so the entire
+            # assembled line is book text — bold it all.
+            if not intervening:
+                full = " ".join(p for p in [fic_pre, rest_of_first, prefix_of_end, fic_post] if p)
+                assembled = [f"<b>{full}</b>" if full else ""]
+            else:
+                first_line = " ".join(p for p in [fic_pre, rest_of_first] if p)
+                last_line = " ".join(p for p in [prefix_of_end, fic_post] if p)
+                assembled = ([f"<b>{first_line}</b>"] + [f"<b>{l}</b>" for l in intervening]
+                             + [f"<b>{last_line}</b>"])
         else:
-            assembled = [" ".join(first_parts)] + list(intervening) + [" ".join(last_parts)]
+            # Embedded case: fic_pre or fic_post contains non-book narrative text —
+            # bold only the recovered book content, not the fic framing.
+            if not intervening:
+                book_part = " ".join(p for p in [rest_of_first, prefix_of_end] if p)
+                parts = []
+                if fic_pre:
+                    parts.append(f"<b>{fic_pre}</b>" if not start_embedded else fic_pre)
+                if book_part:
+                    parts.append(f"<b>{book_part}</b>")
+                if fic_post:
+                    parts.append(f"<b>{fic_post}</b>" if not end_embedded else fic_post)
+                assembled = [" ".join(parts)]
+            else:
+                first_pre = f"<b>{fic_pre}</b>" if (fic_pre and not start_embedded) else fic_pre
+                first_book = f"<b>{rest_of_first}</b>" if rest_of_first else ""
+                first_line = " ".join(p for p in [first_pre, first_book] if p)
+                middle_lines = [f"<b>{l}</b>" for l in intervening]
+                last_book = f"<b>{prefix_of_end}</b>" if prefix_of_end else ""
+                last_post = f"<b>{fic_post}</b>" if (fic_post and not end_embedded) else fic_post
+                last_line = " ".join(p for p in [last_book, last_post] if p)
+                assembled = [first_line] + middle_lines + [last_line]
 
         do_print(args, f"FINAL: {assembled}")
         for p_line in assembled:
@@ -241,6 +268,11 @@ def determine_chapter(args, lines, book_arrays):
     prev = None
 
     for line in lines:
+        # Exit early once one chapter is solidly in the lead.
+        current_best = get_biggest_key(chapters)
+        if current_best != -1 and chapters[current_best] >= 10:
+            break
+
         m0 = re.search(r"[<]p\b", line)
         if m0 == None:
             continue
@@ -258,7 +290,7 @@ def determine_chapter(args, lines, book_arrays):
         do_print(args, "---")
         tokens = get_fragments(args, sentence, regex)
 
-        instances, tokens = get_instances(args, tokens, book_arrays)
+        instances, tokens, *_ = get_instances(args, tokens, book_arrays, get_biggest_key(chapters))
         if no_instances(instances[0]) and no_instances(instances[-1]):
             do_print(args, f"Not Found: {sentence}")
             continue
@@ -811,12 +843,14 @@ def find_common_chapters(start_instances, finish_instances):
     
     return sorted(set(good_starts)), sorted(set(good_finishes))
 
-def get_instances(args, tokens, book_arrays):
+def get_instances(args, tokens, book_arrays, preferred_chapter=None):
     instances = []
     effective_tokens = list(tokens)
+    start_embedded = False
+    end_embedded = False
     for i, token in enumerate(tokens):
         if token != "":
-            insts = lookup_fragments(args, token, book_arrays)
+            insts = lookup_fragments(args, token, book_arrays, preferred_chapter)
             if not insts and (i == 0 or i == len(tokens) - 1):
                 # Embedded case: non-book text on the outer edge of the fragment.
                 # Grow sub-fragments outward from the ellipsis end; first failure marks
@@ -828,7 +862,7 @@ def get_instances(args, tokens, book_arrays):
                 last_insts, last_sub = [], None
                 for n in range(2, len(words)):
                     sub = " ".join(words[-n:] if is_start else words[:n])
-                    candidate = lookup_fragments(args, sub, book_arrays)
+                    candidate = lookup_fragments(args, sub, book_arrays, preferred_chapter)
                     if candidate:
                         last_insts, last_sub = candidate, sub
                     else:
@@ -836,10 +870,14 @@ def get_instances(args, tokens, book_arrays):
                 if last_insts:
                     insts = last_insts
                     effective_tokens[i] = last_sub
+                    if is_start:
+                        start_embedded = True
+                    else:
+                        end_embedded = True
             instances.append(insts)
         else:
             instances.append([])
-    return instances, effective_tokens
+    return instances, effective_tokens, start_embedded, end_embedded
 
 def list_to_string(lines):
     string = ""
@@ -865,9 +903,7 @@ def get_tags(line):
             index += 1
 
     start_tags = tags[0:index + 1]
-    start_tags.append("<b>")
     end_tags = tags[len(tags) - 1 - index:len(tags)]
-    end_tags.insert(0, "</b>")
 
     start = "".join(start_tags)
     end = "".join(end_tags)

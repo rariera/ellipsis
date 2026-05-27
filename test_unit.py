@@ -462,7 +462,7 @@ class TestGetInstances:
         args = make_args()
         arrays = [["the quick brown fox ran"]]
         original = "narrator said the quick brown fox ran"
-        instances, eff_tokens = el.get_instances(args, [original, "brown fox ran"], arrays)
+        instances, eff_tokens, *_ = el.get_instances(args, [original, "brown fox ran"], arrays)
         assert eff_tokens[0] != original
         assert "narrator" not in eff_tokens[0]
 
@@ -480,7 +480,7 @@ class TestGetInstances:
         args = make_args()
         arrays = [["jumped over the fence"]]
         original = "jumped over the fence narrator remarked"
-        instances, eff_tokens = el.get_instances(args, ["jumped over", original], arrays)
+        instances, eff_tokens, *_ = el.get_instances(args, ["jumped over", original], arrays)
         assert eff_tokens[-1] != original
         assert "narrator" not in eff_tokens[-1]
 
@@ -858,11 +858,11 @@ class TestGetTags:
         assert start.startswith('<p')
         assert '</p>' in end
 
-    def test_bold_wrapping_added(self):
+    def test_no_bold_in_paragraph_tags(self):
         line = '<p class="calibre1">Quote text</p>'
         start, end = el.get_tags(line)
-        assert '<b>' in start
-        assert '</b>' in end
+        assert '<b>' not in start
+        assert '</b>' not in end
 
     def test_raises_on_non_paragraph_line(self):
         with pytest.raises(ValueError):

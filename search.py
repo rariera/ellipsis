@@ -24,11 +24,26 @@ def make_book_array(htmls):
     return arrays
         
 
-def lookup_fragments(args, fragment, arrays):
+def lookup_fragments(args, fragment, arrays, preferred_chapter=None):
     # instances = [ (chap, line) tuples for all matches]
     instances = []
     long_fragment = len(fragment.split(" ")) > 3
     clean_fragment_str = clean_fragment(args, fragment, ["total"] if long_fragment else ["tags"])
+
+    # Search the preferred chapter first; return immediately on a hit.
+    if preferred_chapter is not None and preferred_chapter != -1:
+        for y, line in enumerate(arrays[preferred_chapter]):
+            if long_fragment:
+                clean_line = clean_fragment(args, line, ["total"])
+                if re.findall(clean_fragment_str, clean_line):
+                    instances.append((preferred_chapter, y))
+            else:
+                clean_line = clean_fragment(args, line, ["tags"])
+                if clean_fragment_str in clean_line:
+                    instances.append((preferred_chapter, y))
+        if instances:
+            return instances
+
     for x, chapter in enumerate(arrays):
         for y, line in enumerate(chapter):
             if long_fragment:

@@ -130,7 +130,10 @@ class TestDoEllipses:
     def test_expands_first_quote_to_book_text(self, reading_item, book_arrays, args):
         soup = BeautifulSoup(reading_item.get_content(), "html.parser")
         output = el.do_ellipses(args, reading_item, book_arrays, soup).decode("utf-8")
-        assert BOOK_CHAPTERS[0][1][0] in output
+        # Strip bold tags before checking — the book sentence is present but the
+        # middle word is wrapped in <b>...</b>.
+        output_no_bold = output.replace("<b>", "").replace("</b>", "")
+        assert BOOK_CHAPTERS[0][1][0] in output_no_bold
 
     def test_ellipsis_form_no_longer_present(self, reading_item, book_arrays, args):
         soup = BeautifulSoup(reading_item.get_content(), "html.parser")
