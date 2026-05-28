@@ -12,6 +12,10 @@ from book_functions import prepare_ebooks, get_heading, parse_xhtml, get_tag_act
 from search import lookup_fragments, clean_fragment
 
 """
+TODO Revisit the emboldening issues - see if we can preserve initial boldening somehow? Right now they're kind of all over the place.
+TODO Revisit the ellipsis cases where nothing is changed - in cases where nothing is changed added, preserve the ellipsis in place instead of removing it.
+(See where it does 'I could start at any moment in my short miserable life...')
+
 TODO (second pass, after middle-fragment filtering): if start fragment is empty/weak, use a middle fragment as a positional anchor (like prev) to locate the end, then back up for context.
 
 TODO When using calibre to download an anthology, the resultant epub doesn't work, but when downloading the fics separately and EpubMerging, it does.
@@ -19,7 +23,7 @@ Look into this.
 
 -> See second instance in code example, an instance of a benign ellipsis sentence finding a match because the parts are too small - consider adding
 a cap to these, so matches can only be found with ~2+ words in a fragment?
-\-> Re. the above, add a check for if fragments are 0-2/3 long and only the start matches, don't match those.
+-> Re. the above, add a check for if fragments are 0-2/3 long and only the start matches, don't match those.
 
 -> Short fragments can cause spurious cross-chapter matches: e.g. a fic line whose both fragments are short found a match in chapter 26 instead of chapter 0
    during real-epub testing. The determine_chapter vote should usually catch this, but short fragments that happen to match elsewhere can slip through.
@@ -159,6 +163,93 @@ def copy_chapter(args, item, book_arrays):
     return chapter
 
 
+def _bold(text):
+    return f"<b>{text}</b>" if text else ""
+
+
+def _assemble_split(args, book_arrays, instances, chapter, tokens,
+                    fic_pre, fic_post, mid_fic_idxs, line, prev,
+                    start_embedded, end_embedded):
+    """Assemble a line that has fic narration between two book quotes.
+
+    Each book-quote side is assembled independently using assemble_line with
+    only its own anchor (start or finish).  The fic narration tokens are
+    preserved between the two bolded book halves.
+
+    Returns a single-element list (the assembled paragraph content) or None.
+    """
+    fic_narration = " ".join(tokens[i] for i in mid_fic_idxs)
+
+    # Start half: use only the start fragment as anchor (no finish).
+    mp1, _, _, ew1 = assemble_line(args, book_arrays, [instances[0], []], chapter,
+                                   [tokens[0], ""], line, prev)
+    sew1 = ew1[0] if ew1 is not None else None
+
+    # End half: use only the end fragment as anchor (no start).
+    mp2, _, _, ew2 = assemble_line(args, book_arrays, [[], instances[-1]], chapter,
+                                   ["", tokens[-1]], line, prev)
+    esw2 = ew2[1] if ew2 is not None else None
+
+    if mp1 is None and mp2 is None:
+        return None
+
+    parts = []
+
+    # --- Start half ---
+    if mp1:
+        r1, _, _ = mp1
+        # Apply punctuation fix to fic_pre.
+        fic_pre_disp = fic_pre
+        if sew1 and fic_pre_disp:
+            fic_w = fic_pre_disp.split()
+            if fic_w and clean_fragment(args, fic_w[-1], ["total"]) == clean_fragment(args, sew1, ["total"]):
+                fic_w[-1] = sew1
+                fic_pre_disp = " ".join(fic_w)
+        if not start_embedded:
+            text1 = " ".join(p for p in [fic_pre_disp, r1] if p)
+            parts.append(_bold(text1))
+        else:
+            parts.append(" ".join(p for p in [fic_pre_disp, _bold(r1)] if p))
+    elif fic_pre:
+        # Start fragment not found — preserve the fic text as-is.
+        parts.append(fic_pre)
+
+    # --- Fic narration (not bold) ---
+    if fic_narration:
+        parts.append(fic_narration)
+
+    # --- End half ---
+    if mp2:
+        r2, iv2, pe2 = mp2
+        # Apply case/punctuation fix to fic_post first word.
+        fic_post_disp = fic_post
+        if esw2 and fic_post_disp:
+            fic_pw = fic_post_disp.split()
+            if fic_pw and clean_fragment(args, fic_pw[0], ["total"]) == clean_fragment(args, esw2, ["total"]):
+                fic_pw[0] = esw2
+                fic_post_disp = " ".join(fic_pw)
+        if not end_embedded:
+            if not iv2:
+                text2 = " ".join(p for p in [r2, fic_post_disp] if p)
+                parts.append(_bold(text2))
+            else:
+                mid_b = [_bold(l) for l in iv2]
+                last_text = " ".join(p for p in [pe2, fic_post_disp] if p)
+                parts.append(" ".join(p for p in [_bold(r2)] + mid_b + [_bold(last_text)] if p))
+        else:
+            if not iv2:
+                parts.append(" ".join(p for p in [_bold(r2), _bold(pe2), fic_post_disp] if p))
+            else:
+                mid_b = [_bold(l) for l in iv2]
+                parts.append(" ".join(p for p in [_bold(r2)] + mid_b + [_bold(pe2), fic_post_disp] if p))
+    elif fic_post:
+        # End fragment not found — preserve the fic text as-is.
+        parts.append(fic_post)
+
+    result = " ".join(p for p in parts if p)
+    return [result] if result else None
+
+
 def do_ellipses(args, item, book_arrays, soup):
     # Given chapter soup and the book_arrays arrays, find all ellipses lines and switch to full quotes.
     text = item.get_content().decode('utf-8')
@@ -209,47 +300,102 @@ def do_ellipses(args, item, book_arrays, soup):
             final.append(line)
             continue
 
-        middle_parts, _, new_prev = assemble_line(args, book_arrays, instances, chapter, tokens, line, prev)
-        if middle_parts is None:
-            final.append(line)
-            continue
-        prev = new_prev
+        # Detect fic narration between book quotes: a middle token that has text
+        # but no matching book instances.  In that case the two book-quote sides
+        # are assembled independently and the narration is preserved between them.
+        mid_fic_idxs = [i for i in range(1, len(tokens) - 1)
+                        if tokens[i] and not instances[i]]
 
-        rest_of_first, intervening, prefix_of_end = middle_parts
-
-        if not start_embedded and not end_embedded:
-            # Normal case: fic_pre and fic_post are book fragments, so the entire
-            # assembled line is book text — bold it all.
-            if not intervening:
-                full = " ".join(p for p in [fic_pre, rest_of_first, prefix_of_end, fic_post] if p)
-                assembled = [f"<b>{full}</b>" if full else ""]
-            else:
-                first_line = " ".join(p for p in [fic_pre, rest_of_first] if p)
-                last_line = " ".join(p for p in [prefix_of_end, fic_post] if p)
-                assembled = ([f"<b>{first_line}</b>"] + [f"<b>{l}</b>" for l in intervening]
-                             + [f"<b>{last_line}</b>"])
+        if mid_fic_idxs:
+            assembled = _assemble_split(
+                args, book_arrays, instances, chapter, tokens,
+                fic_pre, fic_post, mid_fic_idxs, line, prev,
+                start_embedded, end_embedded)
+            if assembled is None:
+                final.append(line)
+                continue
+            # prev tracking is skipped for split lines (two independent anchors).
         else:
-            # Embedded case: fic_pre or fic_post contains non-book narrative text —
-            # bold only the recovered book content, not the fic framing.
-            if not intervening:
-                book_part = " ".join(p for p in [rest_of_first, prefix_of_end] if p)
-                parts = []
-                if fic_pre:
-                    parts.append(f"<b>{fic_pre}</b>" if not start_embedded else fic_pre)
-                if book_part:
-                    parts.append(f"<b>{book_part}</b>")
-                if fic_post:
-                    parts.append(f"<b>{fic_post}</b>" if not end_embedded else fic_post)
-                assembled = [" ".join(parts)]
+            middle_parts, _, new_prev, edge_words = assemble_line(args, book_arrays, instances, chapter, tokens, line, prev)
+            if middle_parts is None:
+                final.append(line)
+                continue
+            prev = new_prev
+            start_end_word, end_start_word, finish_found = edge_words if edge_words is not None else (None, None, False)
+
+            rest_of_first, intervening, prefix_of_end = middle_parts
+
+            # Replace the last word of fic_pre with the book's version (correct
+            # punctuation, e.g. "now" in fic → "now." from book).
+            if start_end_word and fic_pre:
+                fic_words = fic_pre.split()
+                if fic_words and clean_fragment(args, fic_words[-1], ["total"]) == clean_fragment(args, start_end_word, ["total"]):
+                    fic_words[-1] = start_end_word
+                    fic_pre = " ".join(fic_words)
+
+            # Replace the first word of fic_post with the book's version (correct
+            # case and punctuation, e.g. "Try" in fic → "try" from book mid-sentence).
+            if end_start_word and fic_post:
+                fic_post_words = fic_post.split()
+                if fic_post_words and clean_fragment(args, fic_post_words[0], ["total"]) == clean_fragment(args, end_start_word, ["total"]):
+                    fic_post_words[0] = end_start_word
+                    fic_post = " ".join(fic_post_words)
+
+            if not start_embedded and not end_embedded:
+                # Normal case: fic_pre and fic_post are book fragments, so the entire
+                # assembled line is book text — bold it all.
+                # Exception: when the finish position wasn't found, the book expansion
+                # already covers the rest of the paragraph so fic_post must not be merged
+                # (it would duplicate that text). Keep it as plain text instead.
+                if not intervening:
+                    if finish_found:
+                        full = " ".join(p for p in [fic_pre, rest_of_first, prefix_of_end, fic_post] if p)
+                        assembled = [f"<b>{full}</b>" if full else ""]
+                    else:
+                        book_full = " ".join(p for p in [fic_pre, rest_of_first, prefix_of_end] if p)
+                        assembled = [" ".join(p for p in [f"<b>{book_full}</b>" if book_full else "", fic_post] if p)]
+                else:
+                    first_line = " ".join(p for p in [fic_pre, rest_of_first] if p)
+                    if finish_found:
+                        last_line = " ".join(p for p in [prefix_of_end, fic_post] if p)
+                        assembled = ([f"<b>{first_line}</b>"] + [f"<b>{l}</b>" for l in intervening]
+                                     + [f"<b>{last_line}</b>"])
+                    else:
+                        last_book = prefix_of_end or ""
+                        assembled = ([f"<b>{first_line}</b>"] + [f"<b>{l}</b>" for l in intervening]
+                                     + [" ".join(p for p in [f"<b>{last_book}</b>" if last_book else "", fic_post] if p)])
             else:
-                first_pre = f"<b>{fic_pre}</b>" if (fic_pre and not start_embedded) else fic_pre
-                first_book = f"<b>{rest_of_first}</b>" if rest_of_first else ""
-                first_line = " ".join(p for p in [first_pre, first_book] if p)
-                middle_lines = [f"<b>{l}</b>" for l in intervening]
-                last_book = f"<b>{prefix_of_end}</b>" if prefix_of_end else ""
-                last_post = f"<b>{fic_post}</b>" if (fic_post and not end_embedded) else fic_post
-                last_line = " ".join(p for p in [last_book, last_post] if p)
-                assembled = [first_line] + middle_lines + [last_line]
+                # Embedded case: fic_pre or fic_post contains non-book narrative text —
+                # bold only the recovered book content, not the fic framing.
+                if not intervening:
+                    book_part = " ".join(p for p in [rest_of_first, prefix_of_end] if p)
+                    parts = []
+                    if not start_embedded:
+                        # fic_pre is book text — merge with book_part into one bold block.
+                        combined_start = " ".join(p for p in [fic_pre, book_part] if p)
+                        if combined_start:
+                            parts.append(f"<b>{combined_start}</b>")
+                    else:
+                        if fic_pre:
+                            parts.append(fic_pre)
+                        if book_part:
+                            parts.append(f"<b>{book_part}</b>")
+                    if fic_post:
+                        parts.append(f"<b>{fic_post}</b>" if not end_embedded else fic_post)
+                    assembled = [" ".join(parts)]
+                else:
+                    if not start_embedded:
+                        # fic_pre is book text — merge with rest_of_first into one bold block.
+                        first_combined = " ".join(p for p in [fic_pre, rest_of_first] if p)
+                        first_line = f"<b>{first_combined}</b>" if first_combined else ""
+                    else:
+                        first_book = f"<b>{rest_of_first}</b>" if rest_of_first else ""
+                        first_line = " ".join(p for p in [fic_pre, first_book] if p)
+                    middle_lines = [f"<b>{l}</b>" for l in intervening]
+                    last_book = f"<b>{prefix_of_end}</b>" if prefix_of_end else ""
+                    last_post = f"<b>{fic_post}</b>" if (fic_post and not end_embedded) else fic_post
+                    last_line = " ".join(p for p in [last_book, last_post] if p)
+                    assembled = [first_line] + middle_lines + [last_line]
 
         do_print(args, f"FINAL: {assembled}")
         for p_line in assembled:
@@ -295,7 +441,7 @@ def determine_chapter(args, lines, book_arrays):
             do_print(args, f"Not Found: {sentence}")
             continue
 
-        middle_parts, given_chapter, new_prev = assemble_line(args, book_arrays, instances, get_biggest_key(chapters), tokens, sentence, prev)
+        middle_parts, given_chapter, new_prev, _ = assemble_line(args, book_arrays, instances, get_biggest_key(chapters), tokens, sentence, prev)
         if middle_parts is None:
             continue
         if given_chapter != -1:
@@ -369,7 +515,7 @@ def assemble_line(args, arrays, instances, chapter_index, tokens, initial_line, 
     if start_pos == None and finish_pos == None:
         do_print(args, f"Not Quality: {initial_line}")
         do_print(args, "")
-        return None, -1, None
+        return None, -1, None, None
     else:
         do_print(args, "---")
 
@@ -426,21 +572,24 @@ def assemble_line(args, arrays, instances, chapter_index, tokens, initial_line, 
     do_print(args, f"PRE-TRIM: {final_lines}")
     if final_lines == []:
         do_print(args, "Aborted: empty token(s).")
-        return None, -1, None
-    rest_of_first, intervening, prefix_of_end, prev_pos = trim_lines(args, final_lines, tokens, [start_pos, finish_pos], prev, do_prev)
+        return None, -1, None, None
+    rest_of_first, intervening, prefix_of_end, prev_pos, edge_words = trim_lines(args, final_lines, tokens, [start_pos, finish_pos], prev, do_prev)
     do_print(args, f"POST-TRIM: {(rest_of_first, intervening, prefix_of_end)}")
     do_print(args, "")
     prev = [chapter, finish, prev_pos]
 
-    return (rest_of_first, intervening, prefix_of_end), chapter, prev
+    return (rest_of_first, intervening, prefix_of_end), chapter, prev, edge_words
 
 def trim_lines(args, final_lines, tokens, positions, prev, use_prev):
-    """Returns (rest_of_first, intervening, prefix_of_end, prev_pos).
+    """Returns (rest_of_first, intervening, prefix_of_end, prev_pos, edge_words).
 
-    rest_of_first: book text after the start fragment on the first line.
-    intervening:   middle book lines unchanged.
-    prefix_of_end: book text before the end fragment on the last line.
-    prev_pos:      word index of end of end fragment in the last line (for prev tracking).
+    rest_of_first:  book text after the start fragment on the first line.
+    intervening:    middle book lines unchanged.
+    prefix_of_end:  book text before the end fragment on the last line.
+    prev_pos:       word index of end of end fragment in the last line (for prev tracking).
+    edge_words:     (start_end_word, end_start_word) — the book's version of the last word
+                    of the start fragment and first word of the end fragment, or None when
+                    no genuine match was found for that side.
     """
     do_print(args, f"Start Pos: {positions[0]}.")
     do_print(args, f"Finish Pos: {positions[1]}.")
@@ -452,6 +601,9 @@ def trim_lines(args, final_lines, tokens, positions, prev, use_prev):
     frag_finish_words = finish_fragment.split(" ")
 
     complete_start_words = final_lines[0].split(" ")
+
+    start_end_word = None  # book's last word of start fragment, when a real match is found
+    end_start_word = None  # book's first word of end fragment, when a real match is found
 
     # Determine from_pos: first word of middle (= one past end of start fragment).
     if use_prev:
@@ -467,8 +619,11 @@ def trim_lines(args, final_lines, tokens, positions, prev, use_prev):
     elif positions[0] is None:
         from_pos = 0
     else:
-        _, end_of_start = get_trim_parameters(args, complete_start_words, frag_start_words)
+        start_of_start, end_of_start = get_trim_parameters(args, complete_start_words, frag_start_words)
         from_pos = end_of_start + 1
+        # Only trust the book word when compare_fragment found a genuine match (not a fallback).
+        if end_of_start < len(complete_start_words) - 1 or start_of_start != 0 or from_pos <= len(complete_start_words):
+            start_end_word = complete_start_words[end_of_start] if end_of_start < len(complete_start_words) else None
 
     # Determine where end fragment starts in last line, and prev_pos.
     complete_finish_words = final_lines[length - 1].split(" ")
@@ -476,6 +631,9 @@ def trim_lines(args, final_lines, tokens, positions, prev, use_prev):
         start_of_end = get_end_start_pos(args, complete_finish_words, frag_finish_words)
         if start_of_end == len(complete_finish_words):
             start_of_end = None  # not found
+        elif positions[1] is not None:
+            # Genuine finish match: record the book's first word of the end fragment.
+            end_start_word = complete_finish_words[start_of_end] if start_of_end < len(complete_finish_words) else None
     else:
         start_of_end = None
 
@@ -483,6 +641,9 @@ def trim_lines(args, final_lines, tokens, positions, prev, use_prev):
         final_finishing_pos = len(complete_finish_words) - 1
     else:
         _, final_finishing_pos = get_trim_parameters(args, complete_finish_words, frag_finish_words)
+
+    finish_found = positions[1] is not None
+    edge_words = (start_end_word, end_start_word, finish_found)
 
     if length == 1:
         # Single book line: middle text sits between end of start fragment and start of end fragment.
@@ -493,7 +654,7 @@ def trim_lines(args, final_lines, tokens, positions, prev, use_prev):
         middle_words = complete_start_words[from_pos:to_pos]
         rest_of_first = " ".join(middle_words)
         prev_pos = final_finishing_pos + (from_pos - 1 if from_pos > 0 else 0)
-        return rest_of_first, [], "", prev_pos
+        return rest_of_first, [], "", prev_pos, edge_words
     else:
         rest_of_first = " ".join(complete_start_words[from_pos:])
         intervening = list(final_lines[1:length - 1])
@@ -502,24 +663,35 @@ def trim_lines(args, final_lines, tokens, positions, prev, use_prev):
         else:
             prefix_of_end = " ".join(complete_finish_words)
         prev_pos = final_finishing_pos
-        return rest_of_first, intervening, prefix_of_end, prev_pos
+        return rest_of_first, intervening, prefix_of_end, prev_pos, edge_words
 
 def get_trim_parameters(args, complete_words, fragment_words):
     first_case = None
 
-    # Iterate over words in the first line to get start_pos.
-    first_word = clean_fragment(args, fragment_words[0], ["case"])
-    for i, complete_word in enumerate(complete_words):
-        clean_comp_word = clean_fragment(args, complete_word, ["case"])
-        
-        if clean_comp_word == first_word:
-            if first_case == None:
-                first_case = i
-            positions = compare_fragment(args, complete_words, fragment_words, i)
-            if positions != None:
-                return positions  
+    # Skip leading fragment words that clean to empty (e.g. a bare '"' or "'").
+    # They carry no alphanumeric content and cannot match any book word, so searching
+    # on them always fails and the fallback (from_pos = end of line) is wrong.
+    skip = 0
+    while skip < len(fragment_words) and not clean_fragment(args, fragment_words[skip], ["total"]):
+        skip += 1
+    effective_fragment = fragment_words[skip:]
+    if not effective_fragment:
+        return 0, len(complete_words) - 1
 
-    if first_case != None:
+    # Use total mode so punctuation differences (e.g. "trips" vs "trips.") don't
+    # prevent a match — consistent with get_end_start_pos.
+    first_word = clean_fragment(args, effective_fragment[0], ["total"])
+    for i, complete_word in enumerate(complete_words):
+        clean_comp_word = clean_fragment(args, complete_word, ["total"])
+
+        if clean_comp_word == first_word:
+            if first_case is None:
+                first_case = i
+            positions = compare_fragment(args, complete_words, effective_fragment, i)
+            if positions is not None:
+                return positions
+
+    if first_case is not None:
         return first_case, len(complete_words) - 1
     else:
         return 0, len(complete_words) - 1
@@ -585,13 +757,13 @@ def get_end_start_pos(args, complete_words, fragment_words):
 # a comparison occurs between freq and comp (or if the comp string is empty).
 def compare_fragment(args, complete, fragment, starting_pos):
     # Here, complete and fragment are the lists.
+    # Total mode strips all punctuation so "trips" matches "trips." etc.
     for i, fragment_word in enumerate(fragment):
-        clean_frag_word = clean_fragment(args, fragment_word, ["case"])
+        clean_frag_word = clean_fragment(args, fragment_word, ["total"])
 
         if len(complete) <= starting_pos + i:
             return None
-        clean_comp_word = clean_fragment(args, complete[starting_pos + i], ["case"])
-
+        clean_comp_word = clean_fragment(args, complete[starting_pos + i], ["total"])
 
         if clean_frag_word != clean_comp_word:
             return None
@@ -867,7 +1039,10 @@ def get_instances(args, tokens, book_arrays, preferred_chapter=None):
                         last_insts, last_sub = candidate, sub
                     else:
                         break
-                if last_insts:
+                # Only accept the sub-fragment if it is long enough to be distinctive.
+                # A 1-2 word sub-fragment is too ambiguous to reliably indicate a real
+                # embedded boundary, and accepting it incorrectly suppresses bold on fic_post.
+                if last_insts and last_sub and len(last_sub.split()) >= 3:
                     insts = last_insts
                     effective_tokens[i] = last_sub
                     if is_start:

@@ -124,9 +124,10 @@ def clean_fragment(args, line, modelist):
 
 
     if "total" in modelist or "case" in modelist or (args.punctuation and "punc" not in modelist):
-        # Normalise dashes and the horizontal ellipsis character to spaces so
-        # adjacent words don't merge (e.g. "sword—Mr." → "sword Mr", "Maybe…I" → "Maybe I").
+        # Normalise dashes and ellipsis characters to spaces so adjacent words don't
+        # merge (e.g. "sword—Mr." → "sword Mr", "lie...try" → "lie try").
         string = string.replace("…", " ").replace("—", " ").replace("–", " ").replace("--", " ")
+        string = re.sub(r'\.{2,}', ' ', string)
         # Strip non-alphanumeric characters, keeping spaces.
         tokens = []
         for letter in string:
