@@ -13,6 +13,8 @@ from search import lookup_fragments, clean_fragment
 
 """
 TODO Revisit the emboldening issues - see if we can preserve initial boldening somehow? Right now they're kind of all over the place.
+\-> To solve this issue, I'd like to maybe add a flag for handling the embedded case, and in those cases assume that emboldening indicates quotes as opposed
+to normal fic text. At least initially.
 TODO Revisit the ellipsis cases where nothing is changed - in cases where nothing is changed added, preserve the ellipsis in place instead of removing it.
 (See where it does 'I could start at any moment in my short miserable life...')
 
