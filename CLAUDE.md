@@ -10,10 +10,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Run the tool:
 ```
-python ellipsis.py <fic_epub> <book_epub> [-v] [-p]
+python ellipsis.py <fic_epub> <book_epub> [-v] [-p] [-e]
 ```
 - `-v` / `--verbose`: print internal processing steps to stdout
 - `-p` / `--punctuation`: ignore punctuation in fragment comparisons
+- `-e` / `--embedded`: handle the embedded case by trusting the fic's bold tags (see "Embedded mode" below)
 
 Run all unit tests:
 ```
@@ -42,6 +43,8 @@ Note: `test_lookup.py` uses an older API signature (no `args` parameter) and is 
 
 `test_unit.py` covers pure functions without any epub I/O. `test_integration.py` covers epub-dependent functions (`prepare_ebooks`, `make_book_array`, `do_book_binding`, `determine_chapter`, `do_ellipses`, `copy_chapter`, `process_chapters`).
 
+`conftest.py` also builds a bold-marked fic (`EMBEDDED_FIC_PARAS`, `embedded_reading_item`) for the `-e` path, plus an `embedded_args` fixture.
+
 Integration tests use **synthetic epubs built at test time** (`conftest.py`). The synthetic epubs use invented content ("The Wandering Stone") with the same structural properties needed to exercise the code. Do not replace the synthetic fixtures with real epubs containing copyrighted text.
 
 Some fic epubs use plain `<p>` tags rather than `<p class=...>`, which is why the paragraph-detection regex in `ellipsis.py` uses `r"[<]p\b"` (a raw string — `\b` in a plain Python string is a backspace character, not a word boundary).
@@ -68,6 +71,25 @@ Some fic epubs use plain `<p>` tags rather than `<p class=...>`, which is why th
 2. `determine_chapter()` — dry-pass: for each ellipsis paragraph, call `get_fragments` → `get_instances` → `assemble_line`, tally the returned chapter indices, return the chapter index with ≥5 votes
 3. `do_ellipses()` — real pass: same fragment/instance lookup, but calls `assemble_line` with the determined chapter index, then `trim_lines` to cut the recovered paragraph at the exact words matching the fragment boundaries
 4. `get_tags(line)` returns the paragraph's open/close tags (without `<b>`/`</b>`). Bold is applied in the assembly step: if neither `start_embedded` nor `end_embedded` (the common case), the entire reconstructed line is wrapped in `<b>...</b>` since fic_pre and fic_post are themselves book text; if the embedded fallback fired for the start or end, only the recovered book portion is bolded and the fic narrative framing is left plain.
+
+### Embedded mode (`-e` / `--embedded`)
+
+Opt-in path for fics that mark their book quotes with `<b>` (or `<strong>`). The markup states which text is book text, so nothing has to be inferred. The default path is completely untouched by this flag and makes no bold-related assumptions of its own.
+
+`do_ellipses` and `determine_chapter` both branch to embedded handling before any of the default fragment logic runs:
+
+1. `split_bold_segments(args, line)` → `(is_bold, text, space_before)` segments. `space_before` records whether the source had whitespace at that boundary, so `stitch()` can rebuild the line without pushing the fic's punctuation off its quotes (`"<b>x</b>"`, not `" <b>x</b> "`). Bold spans separated only by punctuation or whitespace are merged, so a word bolded for emphasis inside a quote doesn't shatter the span.
+2. `group_quote_units(segments, regex)` → ordered `("plain"|"quote", payload, narrations, space_before)` units. Consecutive bold spans are grouped into **one** quote unit when an ellipsis sits at the boundary between them (`straddles()` — either side marking the gap is enough): that's one quoted passage the fic interrupted with narration, so it gets a single joint lookup rather than two independent ones. Bold spans with no ellipsis at the boundary stay separate quotes.
+3. `build_quote_sentence(spans, regex)` collapses the ellipses either side of a straddled boundary into the single gap they represent, then feeds the existing `get_fragments` → `get_instances` → `assemble_line` pipeline. Fragments here are pure book text, so lookups and `determine_chapter` votes are more accurate than on the default path, and `prev` advances across these lines.
+4. `expand_quote` bolds the entire restored passage — inside a bold span there is no fic framing to leave plain, so the `start_embedded`/`end_embedded` estimates from `get_instances` are ignored and the `finish_found` branch collapses away.
+
+Behavioural rules worth knowing:
+- **An ellipsis line with no bold is left exactly as it is.** Bold is a filter as well as a locator, which suppresses the false-positive matches short fragments cause on the default path.
+- A bold span with no ellipsis in it has no gap to fill, so it is left alone too.
+- If nothing in the paragraph was expanded, the original line is emitted verbatim, preserving its markup.
+- Narration that interrupted a straddled quote is threaded back into the restored passage at the point it broke off, by `distribute_narrations()`: `span_tail()` takes the text running up to the interruption, `split_after_fragment()` locates its end inside the recovered text (via the existing `get_trim_parameters`), and the narration goes in there **raw** — quote marks and spacing included, since those are the very marks the fic used to close and reopen the quote, and inventing new ones would be guessing. The same rule applies at every group size, so narration never leaves the quote it belongs to and can't drift past a later quote in the same paragraph.
+- If a narration can't be placed — the restored passage ends exactly where the quote broke off, leaving no second half to precede — it falls back to following what was restored. Nothing is dropped either way.
+Because `get_instances` looks up *every* token, the middle spans of a group already have book positions (`instances[1:-1]`, which `filter_by_middle` also uses), which is what makes the threading possible without touching `trim_lines` or anything else the default path shares.
 
 ### Instance selection logic (`choose_instances`)
 

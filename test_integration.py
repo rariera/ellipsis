@@ -199,3 +199,188 @@ class TestProcessChapters:
         output, fic_htmls, arrays = bf.prepare_ebooks(str(fic_epub_path), str(book_epub_path))
         result, _, _ = el.process_chapters(args, output, fic_htmls, arrays)
         assert isinstance(result, epub.EpubBook)
+
+
+# ===========================================================================
+# Embedded mode (-e): bold-marked quotes
+# ===========================================================================
+
+def _embedded(el_module, args, line, arrays, chapter, prev=None):
+    return el_module.do_embedded_paragraph(args, line, arrays, chapter, prev, el_module.ELLIPSIS_REGEX)
+
+
+class TestDoEmbeddedParagraph:
+    def test_self_contained_gap_is_filled_and_bolded(self, embedded_args, book_arrays, book_chapter_index):
+        expected = BOOK_CHAPTERS[0][1][0]
+        line = '<p>"<b>The stone glowed with a faint blue light ... the very first time.</b>"</p>'
+        paragraphs, _ = _embedded(el, embedded_args, line, book_arrays, book_chapter_index)
+        assert paragraphs == [f'"<b>{expected}</b>"']
+
+    def test_fic_narration_outside_bold_stays_plain(self, embedded_args, book_arrays, book_chapter_index):
+        expected = BOOK_CHAPTERS[0][1][1]
+        line = ('<p>Marina read aloud, "<b>He had never seen anything so strange '
+                '... the old familiar paths.</b>" Then she stopped.</p>')
+        paragraphs, _ = _embedded(el, embedded_args, line, book_arrays, book_chapter_index)
+        assert paragraphs == [f'Marina read aloud, "<b>{expected}</b>" Then she stopped.']
+
+    def test_straddled_quote_is_restored_with_narration_threaded_back(
+            self, embedded_args, book_arrays, book_chapter_index):
+        head, tail = BOOK_CHAPTERS[0][1][2].split(" endless ", 1)
+        tail = "endless " + tail
+        line = ('<p>"<b>The valley stretched out before him ...</b>" Mara paused, glancing up. '
+                '"<b>... in the cool morning air.</b>"</p>')
+        paragraphs, _ = _embedded(el, embedded_args, line, book_arrays, book_chapter_index)
+        assert paragraphs == [f'"<b>{head}</b>" Mara paused, glancing up. "<b>{tail}</b>"']
+
+    def test_straddled_quote_recovers_the_omitted_text(self, embedded_args, book_arrays, book_chapter_index):
+        # The point of the expansion: text the fic elided is present afterwards.
+        line = ('<p>"<b>The valley stretched out before him ...</b>" Mara paused, glancing up. '
+                '"<b>... in the cool morning air.</b>"</p>')
+        paragraphs, _ = _embedded(el, embedded_args, line, book_arrays, book_chapter_index)
+        assert "endless and utterly silent" in paragraphs[0]
+
+    def test_straddle_marked_on_one_side_only(self, embedded_args, book_arrays, book_chapter_index):
+        head, tail = BOOK_CHAPTERS[0][1][2].split(" endless ", 1)
+        tail = "endless " + tail
+        line = ('<p>"<b>The valley stretched out before him</b>" Mara paused. '
+                '"<b>... in the cool morning air.</b>"</p>')
+        paragraphs, _ = _embedded(el, embedded_args, line, book_arrays, book_chapter_index)
+        assert paragraphs == [f'"<b>{head}</b>" Mara paused. "<b>{tail}</b>"']
+
+    def test_two_separate_quotes_fill_independently(self, embedded_args, book_arrays, book_chapter_index):
+        first = BOOK_CHAPTERS[0][1][4]
+        second = BOOK_CHAPTERS[0][1][5]
+        line = ('<p>"<b>Alex took a deep breath ... of the ancient wall.</b>" she read, then added, '
+                '"<b>The light faded slowly ... like a dark tide rising.</b>"</p>')
+        paragraphs, _ = _embedded(el, embedded_args, line, book_arrays, book_chapter_index)
+        assert paragraphs == [f'"<b>{first}</b>" she read, then added, "<b>{second}</b>"']
+
+    def test_quote_spanning_book_paragraphs_splits_the_fic_paragraph(
+            self, embedded_args, book_arrays, book_chapter_index):
+        line = ('<p>"<b>The stone glowed with a faint blue light '
+                '... in the cool morning air.</b>" she read.</p>')
+        paragraphs, _ = _embedded(el, embedded_args, line, book_arrays, book_chapter_index)
+        assert len(paragraphs) == 3
+        assert paragraphs[0] == f'"<b>{BOOK_CHAPTERS[0][1][0]}</b>'
+        assert paragraphs[1] == f'<b>{BOOK_CHAPTERS[0][1][1]}</b>'
+        assert paragraphs[2] == f'<b>{BOOK_CHAPTERS[0][1][2]}</b>" she read.'
+
+    def test_strong_tag_is_treated_as_bold(self, embedded_args, book_arrays, book_chapter_index):
+        expected = BOOK_CHAPTERS[0][1][4]
+        line = '<p>"<strong>Alex took a deep breath ... of the ancient wall.</strong>"</p>'
+        paragraphs, _ = _embedded(el, embedded_args, line, book_arrays, book_chapter_index)
+        assert paragraphs == [f'"<b>{expected}</b>"']
+
+    def test_line_without_bold_is_left_alone(self, embedded_args, book_arrays, book_chapter_index):
+        line = "<p>She trailed off... and said nothing at all.</p>"
+        paragraphs, _ = _embedded(el, embedded_args, line, book_arrays, book_chapter_index)
+        assert paragraphs is None
+
+    def test_bold_without_a_gap_is_left_alone(self, embedded_args, book_arrays, book_chapter_index):
+        line = '<p>"<b>Marina arrived at the tower just before dawn</b>" she read.</p>'
+        paragraphs, _ = _embedded(el, embedded_args, line, book_arrays, book_chapter_index)
+        assert paragraphs is None
+
+    def test_quote_absent_from_the_book_is_left_alone(self, embedded_args, book_arrays, book_chapter_index):
+        line = '<p>"<b>This sentence is nowhere ... in the book at all.</b>" she said.</p>'
+        paragraphs, _ = _embedded(el, embedded_args, line, book_arrays, book_chapter_index)
+        assert paragraphs is None
+
+    def test_prev_advances_across_a_straddled_line(self, embedded_args, book_arrays, book_chapter_index):
+        line = ('<p>"<b>The valley stretched out before him ...</b>" Mara paused. '
+                '"<b>... in the cool morning air.</b>"</p>')
+        _, prev = _embedded(el, embedded_args, line, book_arrays, book_chapter_index)
+        assert prev is not None
+        assert prev[0] == book_chapter_index
+
+    def test_prev_is_untouched_when_nothing_matched(self, embedded_args, book_arrays, book_chapter_index):
+        line = '<p>"<b>This sentence is nowhere ... in the book at all.</b>" she said.</p>'
+        _, prev = _embedded(el, embedded_args, line, book_arrays, book_chapter_index, prev=[0, 1, 2])
+        assert prev == [0, 1, 2]
+
+
+class TestDetermineChapterEmbedded:
+    def test_bold_quote_votes_for_its_chapter(self, embedded_args, book_arrays, book_chapter_index):
+        line = '<p>"<b>The stone glowed with a faint blue light ... the very first time.</b>"</p>'
+        chapters, _ = el.determine_chapter_embedded(
+            embedded_args, line, book_arrays, {}, None, el.ELLIPSIS_REGEX)
+        assert chapters.get(book_chapter_index) == 1
+
+    def test_line_without_bold_casts_no_vote(self, embedded_args, book_arrays):
+        line = "<p>She trailed off... and said nothing at all.</p>"
+        chapters, _ = el.determine_chapter_embedded(
+            embedded_args, line, book_arrays, {}, None, el.ELLIPSIS_REGEX)
+        assert chapters == {}
+
+    def test_full_chapter_determines_the_right_chapter(self, embedded_args, embedded_reading_item,
+                                                       book_arrays, book_chapter_index):
+        lines = bf.parse_xhtml(embedded_reading_item.get_content().decode("utf-8"))
+        assert el.determine_chapter(embedded_args, lines, book_arrays) == book_chapter_index
+
+
+class TestDoEllipsesEmbedded:
+    def test_restores_book_text_across_a_whole_chapter(self, embedded_args, embedded_reading_item, book_arrays):
+        result = el.do_ellipses(embedded_args, embedded_reading_item, book_arrays, None).decode("utf-8")
+        # Every quote but the straddled one is restored as a contiguous run.
+        for index, paragraph in enumerate(BOOK_CHAPTERS[0][1][:7]):
+            if index == 4:
+                continue
+            assert paragraph in result
+
+    def test_straddled_fixture_quote_is_restored_around_its_narration(
+            self, embedded_args, embedded_reading_item, book_arrays):
+        result = el.do_ellipses(embedded_args, embedded_reading_item, book_arrays, None).decode("utf-8")
+        # The narration splits book line 4, so both sides appear either side of it.
+        assert "Alex took a deep breath" in result
+        assert "against the rough surface of the ancient wall." in result
+        assert "and steadied himself" in result
+
+    def test_narration_survives_outside_the_bold(self, embedded_args, embedded_reading_item, book_arrays):
+        result = el.do_ellipses(embedded_args, embedded_reading_item, book_arrays, None).decode("utf-8")
+        assert "she read aloud." in result
+        assert "Mara paused, glancing up." in result
+
+    def test_default_mode_is_unaffected_by_the_flag(self, args, reading_item, book_arrays):
+        # The default path must behave exactly as it did before -e existed.
+        result = el.do_ellipses(args, reading_item, book_arrays, None).decode("utf-8")
+        assert BOOK_CHAPTERS[0][1][0] in result
+
+
+class TestEmbeddedNarrationPlacement:
+    def test_narration_stays_with_its_own_quote(self, embedded_args, book_arrays, book_chapter_index):
+        # A straddled quote followed by a second, separate quote: the narration
+        # that interrupted the first must not drift past the second.
+        head, tail = BOOK_CHAPTERS[0][1][0].split(" as Alex ", 1)
+        tail = "as Alex " + tail
+        second = BOOK_CHAPTERS[0][1][5]
+        line = ('<p>"<b>The stone glowed with a faint blue light ...</b>" Mara paused. '
+                '"<b>... the very first time.</b>" Then Jesse took over. '
+                '"<b>The light faded slowly ... like a dark tide rising.</b>"</p>')
+        paragraphs, _ = _embedded(el, embedded_args, line, book_arrays, book_chapter_index)
+        assert paragraphs == [
+            f'"<b>{head}</b>" Mara paused. "<b>{tail}</b>" Then Jesse took over. "<b>{second}</b>"'
+        ]
+
+    def test_narration_sits_ahead_of_following_fic_text(self, embedded_args, book_arrays, book_chapter_index):
+        head, tail = BOOK_CHAPTERS[0][1][2].split(" endless ", 1)
+        tail = "endless " + tail
+        line = ('<p>"<b>The valley stretched out before him ...</b>" Mara paused. '
+                '"<b>... in the cool morning air.</b>" She looked away.</p>')
+        paragraphs, _ = _embedded(el, embedded_args, line, book_arrays, book_chapter_index)
+        assert paragraphs == [f'"<b>{head}</b>" Mara paused. "<b>{tail}</b>" She looked away.']
+
+    def test_three_spans_thread_narration_back_into_the_passage(
+            self, embedded_args, book_arrays, book_chapter_index):
+        # Two interruptions: the first is threaded back in where the fic broke off
+        # (using the fic's own quote marks), the last follows the passage.
+        # Both interruptions are threaded back at their own points, the same rule
+        # a two-span group follows.
+        line = ('<p>"<b>The stone glowed with a faint blue light ...</b>" Mara paused. '
+                '"<b>... as Alex reached out ...</b>" Jesse leaned in. '
+                '"<b>... the very first time.</b>"</p>')
+        paragraphs, _ = _embedded(el, embedded_args, line, book_arrays, book_chapter_index)
+        assert paragraphs == [
+            '"<b>The stone glowed with a faint blue light</b>" Mara paused. '
+            '"<b>as Alex reached out</b>" Jesse leaned in. '
+            '"<b>to touch it for the very first time.</b>"'
+        ]

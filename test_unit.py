@@ -12,8 +12,8 @@ import search as sr
 # Helpers
 # ---------------------------------------------------------------------------
 
-def make_args(verbose=False, punctuation=False):
-    return argparse.Namespace(verbose=verbose, punctuation=punctuation)
+def make_args(verbose=False, punctuation=False, embedded=False):
+    return argparse.Namespace(verbose=verbose, punctuation=punctuation, embedded=embedded)
 
 
 # ===========================================================================
@@ -1239,3 +1239,151 @@ class TestDoTagUncoveredBranches:
         text = "</p>"
         lines = bf.parse_xhtml(text)
         assert "</p>" in lines
+
+
+# ===========================================================================
+# Section 2: embedded mode (-e) — bold-marked quote segmentation
+# ===========================================================================
+
+class TestStitch:
+    def test_joins_with_space_when_boundary_had_one(self):
+        assert el.stitch([("one", False), ("two", True)]) == "one two"
+
+    def test_no_space_when_boundary_had_none(self):
+        assert el.stitch([('"', False), ("<b>x</b>", False)]) == '"<b>x</b>'
+
+    def test_first_piece_never_gets_leading_space(self):
+        assert el.stitch([("one", True)]) == "one"
+
+    def test_skips_empty_pieces(self):
+        assert el.stitch([("one", False), ("", True), ("two", True)]) == "one two"
+
+    def test_empty_input(self):
+        assert el.stitch([]) == ""
+
+
+class TestSplitBoldSegments:
+    def test_plain_paragraph_has_no_bold(self):
+        segments = el.split_bold_segments(make_args(), "<p>She said nothing at all.</p>")
+        assert not any(is_bold for is_bold, _, _ in segments)
+        assert segments[0][1] == "She said nothing at all."
+
+    def test_bold_span_is_isolated_and_tags_stripped(self):
+        segments = el.split_bold_segments(make_args(), '<p>She read "<b>the stone glowed</b>" aloud.</p>')
+        assert [(is_bold, text) for is_bold, text, _ in segments] == [
+            (False, 'She read "'),
+            (True, "the stone glowed"),
+            (False, '" aloud.'),
+        ]
+
+    def test_strong_counts_as_bold(self):
+        segments = el.split_bold_segments(make_args(), "<p><strong>the stone glowed</strong></p>")
+        assert [(is_bold, text) for is_bold, text, _ in segments] == [(True, "the stone glowed")]
+
+    def test_records_absence_of_space_at_boundary(self):
+        segments = el.split_bold_segments(make_args(), '<p>"<b>the stone</b>"</p>')
+        assert segments[1][2] is False
+
+    def test_records_space_at_boundary(self):
+        segments = el.split_bold_segments(make_args(), "<p>She read <b>the stone</b> aloud.</p>")
+        assert segments[1][2] is True
+
+    def test_merges_bold_separated_only_by_punctuation(self):
+        segments = el.split_bold_segments(make_args(), "<p><b>the stone</b>, <b>it glowed</b></p>")
+        assert [(is_bold, text) for is_bold, text, _ in segments] == [(True, "the stone, it glowed")]
+
+    def test_merges_bold_with_nothing_between(self):
+        segments = el.split_bold_segments(make_args(), "<p><b>the stone</b><b> glowed</b></p>")
+        assert [(is_bold, text) for is_bold, text, _ in segments] == [(True, "the stone glowed")]
+
+    def test_does_not_merge_across_narration(self):
+        segments = el.split_bold_segments(make_args(), "<p><b>the stone</b> she read <b>it glowed</b></p>")
+        assert [is_bold for is_bold, _, _ in segments] == [True, False, True]
+
+
+class TestEllipsisPredicates:
+    def test_has_ellipsis(self):
+        assert el.has_ellipsis("one ... two", el.ELLIPSIS_REGEX) is True
+
+    def test_has_no_ellipsis(self):
+        assert el.has_ellipsis("one two", el.ELLIPSIS_REGEX) is False
+
+    def test_ends_with_ellipsis(self):
+        assert el.ends_with_ellipsis("the stone glowed ...", el.ELLIPSIS_REGEX) is True
+
+    def test_does_not_end_with_ellipsis(self):
+        assert el.ends_with_ellipsis("the stone ... glowed", el.ELLIPSIS_REGEX) is False
+
+    def test_starts_with_ellipsis(self):
+        assert el.starts_with_ellipsis("... and it glowed", el.ELLIPSIS_REGEX) is True
+
+    def test_does_not_start_with_ellipsis(self):
+        assert el.starts_with_ellipsis("and it ... glowed", el.ELLIPSIS_REGEX) is False
+
+
+class TestStraddles:
+    def test_ellipsis_on_both_sides(self):
+        assert el.straddles("the stone ...", "... it glowed", el.ELLIPSIS_REGEX) is True
+
+    def test_ellipsis_on_left_only(self):
+        assert el.straddles("the stone ...", "it glowed", el.ELLIPSIS_REGEX) is True
+
+    def test_ellipsis_on_right_only(self):
+        assert el.straddles("the stone", "... it glowed", el.ELLIPSIS_REGEX) is True
+
+    def test_no_ellipsis_at_boundary(self):
+        assert el.straddles("the stone", "it glowed", el.ELLIPSIS_REGEX) is False
+
+
+class TestGroupQuoteUnits:
+    def test_single_bold_span_is_one_quote(self):
+        segments = [(False, '"', False), (True, "the stone ... glowed", False)]
+        units = el.group_quote_units(segments, el.ELLIPSIS_REGEX)
+        assert [kind for kind, _, _, _ in units] == ["plain", "quote"]
+        assert units[1][1] == ["the stone ... glowed"]
+
+    def test_straddled_spans_become_one_quote(self):
+        segments = [(True, "the stone ...", False),
+                    (False, '" she read. "', True),
+                    (True, "... it glowed", True)]
+        units = el.group_quote_units(segments, el.ELLIPSIS_REGEX)
+        assert len(units) == 1
+        kind, spans, narrations, _ = units[0]
+        assert kind == "quote"
+        assert spans == ["the stone ...", "... it glowed"]
+        # Raw text plus the spacing either side, so the fic's quote marks survive.
+        assert narrations == [('" she read. "', True, True)]
+
+    def test_unstraddled_spans_stay_separate(self):
+        segments = [(True, "the stone ... glowed", False),
+                    (False, "she read.", True),
+                    (True, "the valley ... was silent", True)]
+        units = el.group_quote_units(segments, el.ELLIPSIS_REGEX)
+        assert [kind for kind, _, _, _ in units] == ["quote", "plain", "quote"]
+
+    def test_plain_only_paragraph(self):
+        units = el.group_quote_units([(False, "she said nothing.", False)], el.ELLIPSIS_REGEX)
+        assert [kind for kind, _, _, _ in units] == ["plain"]
+
+
+class TestBuildQuoteSentence:
+    def test_single_span_is_unchanged(self):
+        assert el.build_quote_sentence(["the stone ... glowed"], el.ELLIPSIS_REGEX) == "the stone ... glowed"
+
+    def test_straddled_boundary_collapses_to_one_gap(self):
+        result = el.build_quote_sentence(["the stone ...", "... it glowed"], el.ELLIPSIS_REGEX)
+        assert result == "the stone ... it glowed"
+
+    def test_outer_trailing_ellipsis_is_kept(self):
+        result = el.build_quote_sentence(["the stone ...", "... it glowed ..."], el.ELLIPSIS_REGEX)
+        assert result.endswith("...")
+
+
+class TestEmitUnchanged:
+    def test_bolds_spans_and_interleaves_narration(self):
+        pieces = el.emit_unchanged(["the stone", "it glowed"], [("she read.", True, True)], False)
+        assert [text for text, _ in pieces] == ["<b>the stone</b>", "she read.", "<b>it glowed</b>"]
+
+    def test_first_span_keeps_its_boundary_spacing(self):
+        pieces = el.emit_unchanged(["the stone"], [], False)
+        assert pieces == [("<b>the stone</b>", False)]

@@ -48,6 +48,21 @@ FIC_QUOTES = [
     ("He knew then that he would never", "be able to leave this place not while the stone remained", 0, 6),
 ]
 
+# Fic paragraphs for embedded mode: the same quotes, marked with bold tags the
+# way a fic that flags its book quotes would write them. The last two share a
+# paragraph, and the one before them is straddled — narration interrupting a
+# single quote — so the grouping logic is exercised end to end.
+EMBEDDED_FIC_PARAS = [
+    f'"<b>{start} ... {end}.</b>" she read aloud.'
+    for start, end, *_ in FIC_QUOTES[:4]
+] + [
+    '"<b>{} ...</b>" Mara paused, glancing up. "<b>... {}.</b>"'.format(
+        FIC_QUOTES[4][0], FIC_QUOTES[4][1]),
+    '"<b>{} ... {}.</b>" she read, then added, "<b>{} ... {}.</b>"'.format(
+        FIC_QUOTES[5][0], FIC_QUOTES[5][1], FIC_QUOTES[6][0], FIC_QUOTES[6][1]),
+]
+
+
 # ---------------------------------------------------------------------------
 # Epub building helpers
 # ---------------------------------------------------------------------------
@@ -112,6 +127,15 @@ def fic_epub_path(tmp_path_factory):
     return path
 
 
+@pytest.fixture(scope="session")
+def embedded_fic_epub_path(tmp_path_factory):
+    path = tmp_path_factory.mktemp("epubs") / "fic_embedded.epub"
+    intro = [("Introduction", ["Everyone gathered in the great hall as the book appeared on the table."])]
+    reading = [("Reading Chapter One", EMBEDDED_FIC_PARAS)]
+    epub.write_epub(str(path), _build_epub("fic-002", FIC_TITLE, FIC_AUTHOR, intro + reading))
+    return path
+
+
 # ---------------------------------------------------------------------------
 # Session-scoped loaded-object fixtures
 # ---------------------------------------------------------------------------
@@ -167,6 +191,24 @@ def reading_item(fic_epub):
 # Function-scoped utility fixtures
 # ---------------------------------------------------------------------------
 
+@pytest.fixture(scope="session")
+def embedded_fic_epub(embedded_fic_epub_path):
+    return epub.read_epub(str(embedded_fic_epub_path))
+
+
+@pytest.fixture(scope="session")
+def embedded_reading_item(embedded_fic_epub):
+    for item in embedded_fic_epub.get_items_of_type(ebooklib.ITEM_DOCUMENT):
+        if "chap02" in item.get_name():
+            return item
+    pytest.fail("chap02 not found in embedded fic epub")
+
+
 @pytest.fixture
 def args():
-    return argparse.Namespace(verbose=False, punctuation=False)
+    return argparse.Namespace(verbose=False, punctuation=False, embedded=False)
+
+
+@pytest.fixture
+def embedded_args():
+    return argparse.Namespace(verbose=False, punctuation=False, embedded=True)

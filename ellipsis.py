@@ -12,9 +12,18 @@ from book_functions import prepare_ebooks, get_heading, parse_xhtml, get_tag_act
 from search import lookup_fragments, clean_fragment
 
 """
-TODO Revisit the emboldening issues - see if we can preserve initial boldening somehow? Right now they're kind of all over the place.
-\-> To solve this issue, I'd like to maybe add a flag for handling the embedded case, and in those cases assume that emboldening indicates quotes as opposed
-to normal fic text. At least initially.
+TODO Revisit the emboldening issues on the default path. -e/--embedded now covers fics that mark their book
+quotes with bold tags, where the markup says outright which text is book text. Fics that don't mark quotes
+still fall back to estimating those boundaries, and the bolding there is still kind of all over the place.
+
+-> Niche, low priority: in embedded mode (-e), when the finish span of a quote isn't found in the book,
+   assemble_line runs the recovered text to the end of the book line and fic_post (the fic's own bold text)
+   is then appended and bolded along with it. The result is two sentences run together, both presented as
+   book text, and if the unfound text actually was in that line but failed to match, it duplicates.
+   The default path guards against this with the finish_found branch; embedded mode drops that branch
+   deliberately, since everything in a bold span is book text by assumption. Only shows up when a fic marks
+   as a quote something the book doesn't contain.
+
 TODO Revisit the ellipsis cases where nothing is changed - in cases where nothing is changed added, preserve the ellipsis in place instead of removing it.
 (See where it does 'I could start at any moment in my short miserable life...')
 
@@ -62,6 +71,14 @@ Options to add:
 
 
 
+# The ellipsis marker as the fics write it: three or more dots, an ellipsis
+# character, or spaced-out dots, optionally bracketed.
+ELLIPSIS_REGEX = r"[ ]?[\[]?([.][.][.]+|…+|([.] )([.] )([.] )+)[\]]?[ ]?"
+
+# One bold span. <strong> counts as bold: fics use the two interchangeably.
+BOLD_SPAN_REGEX = re.compile(r"<(b|strong)\b[^>]*>(.*?)</\1\s*>", re.DOTALL | re.IGNORECASE)
+
+
 def main():
     args = get_args()
 
@@ -86,6 +103,7 @@ def get_args():
     parser.add_argument("book_filename")
     parser.add_argument("-v", "--verbose", help="Show internal processing.", action="store_true")
     parser.add_argument("-p", "--punctuation", help="Ignore punctuation in short fragment comparisons (1-3 words). Punctuation is already ignored for longer fragments by default.", action="store_true")
+    parser.add_argument("-e", "--embedded", help="Handle the embedded case: assume the fic marks book quotes with bold tags, and use those tags to decide what is book text rather than estimating it. Ellipsis lines with no bold are left untouched.", action="store_true")
     args = parser.parse_args()
     return args
 
@@ -169,6 +187,27 @@ def _bold(text):
     return f"<b>{text}</b>" if text else ""
 
 
+def fix_edge_word(args, text, book_word, index):
+    """Swap the word at index for the book's version of it.
+
+    The fic and the book often differ in case and punctuation at a quote's edges
+    (e.g. the fic capitalises "Try" where the book continues mid-sentence with
+    "try,"). Only swaps when the two words match apart from that.
+    """
+    if not book_word or not text:
+        return text
+
+    words = text.split()
+    if not words:
+        return text
+
+    if clean_fragment(args, words[index], ["total"]) == clean_fragment(args, book_word, ["total"]):
+        words[index] = book_word
+        return " ".join(words)
+
+    return text
+
+
 def _assemble_split(args, book_arrays, instances, chapter, tokens,
                     fic_pre, fic_post, mid_fic_idxs, line, prev,
                     start_embedded, end_embedded):
@@ -201,12 +240,7 @@ def _assemble_split(args, book_arrays, instances, chapter, tokens,
     if mp1:
         r1, _, _ = mp1
         # Apply punctuation fix to fic_pre.
-        fic_pre_disp = fic_pre
-        if sew1 and fic_pre_disp:
-            fic_w = fic_pre_disp.split()
-            if fic_w and clean_fragment(args, fic_w[-1], ["total"]) == clean_fragment(args, sew1, ["total"]):
-                fic_w[-1] = sew1
-                fic_pre_disp = " ".join(fic_w)
+        fic_pre_disp = fix_edge_word(args, fic_pre, sew1, -1)
         if not start_embedded:
             text1 = " ".join(p for p in [fic_pre_disp, r1] if p)
             parts.append(_bold(text1))
@@ -224,12 +258,7 @@ def _assemble_split(args, book_arrays, instances, chapter, tokens,
     if mp2:
         r2, iv2, pe2 = mp2
         # Apply case/punctuation fix to fic_post first word.
-        fic_post_disp = fic_post
-        if esw2 and fic_post_disp:
-            fic_pw = fic_post_disp.split()
-            if fic_pw and clean_fragment(args, fic_pw[0], ["total"]) == clean_fragment(args, esw2, ["total"]):
-                fic_pw[0] = esw2
-                fic_post_disp = " ".join(fic_pw)
+        fic_post_disp = fix_edge_word(args, fic_post, esw2, 0)
         if not end_embedded:
             if not iv2:
                 text2 = " ".join(p for p in [r2, fic_post_disp] if p)
@@ -252,6 +281,399 @@ def _assemble_split(args, book_arrays, instances, chapter, tokens,
     return [result] if result else None
 
 
+def stitch(pieces):
+    """Join (text, space_before) pieces, keeping the spacing the fic itself used.
+
+    Blanket-joining on spaces would push the fic's own punctuation off its quotes
+    (turning "<b>text</b>" into " text "), so each boundary remembers whether the
+    source had whitespace there.
+    """
+    result = ""
+    for text, space_before in pieces:
+        if not text:
+            continue
+        if result and space_before:
+            result += " "
+        result += text
+    return result
+
+
+def split_bold_segments(args, line):
+    """Split a paragraph into (is_bold, text, space_before) segments on bold boundaries.
+
+    Segment text is cleaned exactly as the default path cleans a whole line, so it
+    is directly comparable with the book arrays.
+
+    Bold spans separated only by punctuation or whitespace are merged into one
+    span, so a word bolded for emphasis inside a quote doesn't shatter it.
+    """
+    raw = []
+    position = 0
+    for match in BOLD_SPAN_REGEX.finditer(line):
+        if match.start() > position:
+            raw.append((False, line[position:match.start()]))
+        raw.append((True, match.group(2)))
+        position = match.end()
+    if position < len(line):
+        raw.append((False, line[position:]))
+
+    # Whitespace at a boundary is read off the source text with only tags removed,
+    # since cleaning strips the very whitespace we need to record.
+    segments = []
+    pending_space = False
+    for is_bold, text in raw:
+        bare = re.sub(r"<[^<>]+>", "", text).replace("\xa0", " ").replace("\n", " ")
+        cleaned = clean_fragment(args, text, ["punc", "tags"]).strip()
+
+        if not cleaned and not is_bold:
+            pending_space = pending_space or bare[:1].isspace() or bare[-1:].isspace()
+            continue
+
+        segments.append((is_bold, cleaned, pending_space or bare[:1].isspace()))
+        pending_space = bare[-1:].isspace()
+
+    merged = []
+    for is_bold, text, space_before in segments:
+        if is_bold and merged and merged[-1][0]:
+            # Two bold spans with nothing at all between them.
+            previous = merged.pop()
+            merged.append((True, stitch([(previous[1], False), (text, space_before)]), previous[2]))
+        elif (is_bold and len(merged) >= 2 and not merged[-1][0] and merged[-2][0]
+                and not contains_alnum(merged[-1][1])):
+            separator = merged.pop()
+            previous = merged.pop()
+            merged.append((True, stitch([(previous[1], False),
+                                         (separator[1], separator[2]),
+                                         (text, space_before)]), previous[2]))
+        else:
+            merged.append((is_bold, text, space_before))
+
+    return merged
+
+
+def has_ellipsis(text, regex):
+    return re.search(regex, text) is not None
+
+
+def ends_with_ellipsis(text, regex):
+    return re.search(regex + "$", text) is not None
+
+
+def starts_with_ellipsis(text, regex):
+    return re.match(regex, text) is not None
+
+
+def straddles(left, right, regex):
+    """True when an ellipsis sits at the boundary between two bold spans.
+
+    Either side marking the gap is enough — fics are inconsistent about whether
+    they repeat the ellipsis when narration interrupts a quote.
+    """
+    return ends_with_ellipsis(left, regex) or starts_with_ellipsis(right, regex)
+
+
+def group_quote_units(segments, regex):
+    """Group segments into ordered ("plain"|"quote", payload, narrations, space_before) units.
+
+    Consecutive bold spans whose boundary carries an ellipsis belong to one quoted
+    passage that the fic interrupted with narration, so they are grouped into a
+    single quote unit and looked up as one start/finish pair. Bold spans with no
+    ellipsis at the boundary are separate quotes that happen to share a paragraph.
+    """
+    units = []
+    index = 0
+    while index < len(segments):
+        is_bold, text, space_before = segments[index]
+
+        if not is_bold:
+            units.append(("plain", text, [], space_before))
+            index += 1
+            continue
+
+        spans = [text]
+        narrations = []
+        while (index + 2 < len(segments)
+                and not segments[index + 1][0] and segments[index + 2][0]
+                and straddles(spans[-1], segments[index + 2][1], regex)):
+            # Kept raw, with the fic's own spacing either side: those are the very
+            # quote marks that close and reopen an interrupted quote, so putting
+            # the narration back inside the passage needs them verbatim.
+            narrations.append((segments[index + 1][1],
+                               segments[index + 1][2],
+                               segments[index + 2][2]))
+            spans.append(segments[index + 2][1])
+            index += 2
+
+        units.append(("quote", spans, narrations, space_before))
+        index += 1
+
+    return units
+
+
+def build_quote_sentence(spans, regex):
+    """Join a quote unit's spans into one sentence for the fragment pipeline.
+
+    The ellipses on either side of a straddled boundary are collapsed into the
+    single gap they represent. Ellipses at the unit's outer edges are kept: a
+    trailing one there means the quote runs on past the end of the fic's line.
+    """
+    if len(spans) == 1:
+        return spans[0]
+
+    parts = []
+    for index, span in enumerate(spans):
+        if index > 0:
+            span = re.sub("^" + regex, "", span, count=1).strip()
+        if index < len(spans) - 1:
+            span = re.sub(regex + "$", "", span, count=1).strip()
+        parts.append(span)
+
+    return " ... ".join(part for part in parts if part)
+
+
+def span_tail(span, regex):
+    """The last ellipsis-separated piece of a span: the text running up to the
+    point where the fic broke off."""
+    pieces = [piece for piece in re.split(regex, span) if piece and contains_alnum(piece)]
+    return pieces[-1].strip() if pieces else ""
+
+
+def split_after_fragment(args, text, fragment):
+    """Split restored book text just after fragment. None when it isn't found.
+
+    get_trim_parameters falls back to the last word when nothing matches, which is
+    also the one position with nothing left to split off, so both read as a miss.
+    """
+    words = text.split(" ")
+    _, end = get_trim_parameters(args, words, fragment.split(" "))
+    if end >= len(words) - 1:
+        return None
+    return " ".join(words[:end + 1]), " ".join(words[end + 1:])
+
+
+def render_chunks(chunks):
+    """Render (is_book, text, space_before) chunks, bolding only the book text."""
+    return stitch([(_bold(text) if is_book else text, space_before)
+                   for is_book, text, space_before in chunks])
+
+
+def distribute_narrations(args, bodies, spans, narrations, regex):
+    """Thread interior narration back into the restored passage where it interrupted.
+
+    Returns one list of (is_book, text, space_before) chunks per paragraph, or None
+    if any narration can't be placed — in which case the caller keeps the simpler
+    behaviour of letting it follow the passage.
+    """
+    chunks = [[(True, body, False)] for body in bodies]
+
+    # Narrations run in order, so each search starts where the last one landed.
+    cursor_paragraph, cursor_chunk = 0, 0
+
+    for index, narration in enumerate(narrations):
+        anchor = span_tail(spans[index], regex)
+        if not anchor:
+            return None
+
+        placed = False
+        for paragraph_index in range(cursor_paragraph, len(chunks)):
+            paragraph = chunks[paragraph_index]
+            start = cursor_chunk if paragraph_index == cursor_paragraph else 0
+            for position in range(start, len(paragraph)):
+                is_book, text, space_before = paragraph[position]
+                if not is_book:
+                    continue
+                split = split_after_fragment(args, text, anchor)
+                if split is None:
+                    continue
+                before, after = split
+                text_after, space_after = narration[0], narration[2]
+                paragraph[position:position + 1] = [
+                    (True, before, space_before),
+                    (False, text_after, narration[1]),
+                    (True, after, space_after),
+                ]
+                cursor_paragraph, cursor_chunk = paragraph_index, position + 2
+                placed = True
+                break
+            if placed:
+                break
+
+        if not placed:
+            return None
+
+    return chunks
+
+
+def expand_quote(args, book_arrays, chapter, prev, sentence, spans, narrations, regex):
+    """Fill the gaps in one bold quote unit.
+
+    Returns (paragraphs, prev). paragraphs is None when the quote couldn't be
+    located in the book, in which case prev is returned untouched.
+    """
+    do_print(args, "")
+    do_print(args, "===")
+    do_print(args, f"Current Chapter: {chapter}")
+    do_print(args, f"Quote: {sentence}")
+
+    tokens = get_fragments(args, sentence, regex)
+    do_print(args, f"Tokens: {tokens}")
+
+    # The bold tags already told us this is book text, so the embedded fallback's
+    # guesses about where book text starts and ends are ignored here.
+    instances, tokens, _, _ = get_instances(args, tokens, book_arrays, chapter)
+    do_print(args, f"Instances: {instances}")
+
+    if no_instances(instances[0]) and no_instances(instances[-1]):
+        do_print(args, f"Not Found: {sentence}")
+        return None, prev
+
+    middle_parts, _, new_prev, edge_words = assemble_line(
+        args, book_arrays, instances, chapter, tokens, sentence, prev)
+    if middle_parts is None:
+        return None, prev
+
+    rest_of_first, intervening, prefix_of_end = middle_parts
+    start_end_word, end_start_word, _ = edge_words if edge_words is not None else (None, None, False)
+
+    ellipsis_parts = re.split(regex, sentence)
+    fic_pre = ellipsis_parts[0].strip() if ellipsis_parts else ""
+    fic_post = ellipsis_parts[-1].strip() if len(ellipsis_parts) > 1 else ""
+
+    fic_pre = fix_edge_word(args, fic_pre, start_end_word, -1)
+    fic_post = fix_edge_word(args, fic_post, end_start_word, 0)
+
+    # Everything inside a bold span is book text, so the whole restored passage is
+    # bold — there is no fic framing here to leave plain.
+    if not intervening:
+        bodies = [" ".join(p for p in [fic_pre, rest_of_first, prefix_of_end, fic_post] if p)]
+    else:
+        bodies = ([" ".join(p for p in [fic_pre, rest_of_first] if p)]
+                  + list(intervening)
+                  + [" ".join(p for p in [prefix_of_end, fic_post] if p)])
+
+    bodies = [body for body in bodies if body]
+    if not bodies:
+        return None, prev
+
+    # Every interruption is threaded back into the passage at the point it broke
+    # off, so narration never leaves the quote it belongs to.
+    chunks = distribute_narrations(args, bodies, spans, narrations, regex) if narrations else None
+
+    if chunks is None:
+        chunks = [[(True, body, False)] for body in bodies]
+        # No split point — the restored passage ends where the quote broke off, so
+        # there is no second half for the narration to precede.
+        chunks[-1].extend((False, text, lead_space) for text, lead_space, _ in narrations)
+
+    paragraphs = [render_chunks(chunk) for chunk in chunks]
+    paragraphs = [paragraph for paragraph in paragraphs if paragraph]
+    if not paragraphs:
+        return None, prev
+
+    return paragraphs, new_prev
+
+
+def emit_unchanged(spans, narrations, space_before):
+    """Lay a quote unit back out as it was, for quotes we couldn't fill."""
+    pieces = [(_bold(spans[0]), space_before)]
+    for index, (text, lead_space, trail_space) in enumerate(narrations):
+        pieces.append((text, lead_space))
+        pieces.append((_bold(spans[index + 1]), trail_space))
+    return pieces
+
+
+def do_embedded_paragraph(args, line, book_arrays, chapter, prev, regex):
+    """Process one fic paragraph in embedded mode.
+
+    Returns (paragraphs, prev). paragraphs is None when the line should be left
+    exactly as the fic wrote it.
+    """
+    segments = split_bold_segments(args, line)
+
+    if not any(is_bold for is_bold, _, _ in segments):
+        # No bold marking means no quote we can trust. Embedded mode makes no
+        # guesses about unmarked text, so the line is left alone.
+        do_print(args, f"No Bold: {line}")
+        return None, prev
+
+    paragraphs = []
+    current = []
+    expanded = False
+
+    for kind, payload, narrations, space_before in group_quote_units(segments, regex):
+        if kind == "plain":
+            current.append((payload, space_before))
+            continue
+
+        sentence = build_quote_sentence(payload, regex)
+
+        if not has_ellipsis(sentence, regex):
+            # A bold quote with no gap in it: nothing to restore.
+            current.extend(emit_unchanged(payload, narrations, space_before))
+            continue
+
+        restored, prev = expand_quote(args, book_arrays, chapter, prev, sentence,
+                                      payload, narrations, regex)
+        if restored is None:
+            current.extend(emit_unchanged(payload, narrations, space_before))
+            continue
+
+        expanded = True
+        current.append((restored[0], space_before))
+
+        # Narration that interrupted this quote follows the restored passage and
+        # the fic's own closing punctuation: once the gap is filled there is no
+        # longer a point inside the passage where the fic broke off.
+        # A quote spanning several book paragraphs breaks the fic's paragraph too;
+        # whatever follows it in the fic continues from the last one.
+        if len(restored) > 1:
+            paragraphs.append(stitch(current))
+            paragraphs.extend(restored[1:-1])
+            current = [(restored[-1], False)]
+
+    if current:
+        paragraphs.append(stitch(current))
+
+    if not expanded:
+        return None, prev
+
+    return [paragraph for paragraph in paragraphs if paragraph], prev
+
+
+def determine_chapter_embedded(args, line, book_arrays, chapters, prev, regex):
+    """Vote on the book chapter using only the bold-marked quotes in one paragraph."""
+    segments = split_bold_segments(args, line)
+    if not any(is_bold for is_bold, _, _ in segments):
+        return chapters, prev
+
+    for kind, payload, _, _ in group_quote_units(segments, regex):
+        if kind != "quote":
+            continue
+
+        sentence = build_quote_sentence(payload, regex)
+        if not has_ellipsis(sentence, regex):
+            continue
+
+        do_print(args, "")
+        do_print(args, "---")
+        tokens = get_fragments(args, sentence, regex)
+        instances, tokens, *_ = get_instances(args, tokens, book_arrays, get_biggest_key(chapters))
+        if no_instances(instances[0]) and no_instances(instances[-1]):
+            do_print(args, f"Not Found: {sentence}")
+            continue
+
+        middle_parts, given_chapter, new_prev, _ = assemble_line(
+            args, book_arrays, instances, get_biggest_key(chapters), tokens, sentence, prev)
+        if middle_parts is None:
+            continue
+
+        if given_chapter != -1:
+            chapters = add_to_key(chapters, given_chapter)
+        prev = new_prev
+
+    return chapters, prev
+
+
 def do_ellipses(args, item, book_arrays, soup):
     # Given chapter soup and the book_arrays arrays, find all ellipses lines and switch to full quotes.
     text = item.get_content().decode('utf-8')
@@ -271,7 +693,7 @@ def do_ellipses(args, item, book_arrays, soup):
 
 
         # Check if this line contains an ellipsis.
-        regex = "[ ]?[\\[]?([.][.][.]+|…+|([.] )([.] )([.] )+)[\\]]?[ ]?"
+        regex = ELLIPSIS_REGEX
         m1 = re.search(regex, line)
         if m1 == None:
             final.append(line)
@@ -282,6 +704,17 @@ def do_ellipses(args, item, book_arrays, soup):
             continue
 
         tags = get_tags(line)
+
+        if args.embedded:
+            assembled, prev = do_embedded_paragraph(args, line, book_arrays, chapter, prev, regex)
+            if assembled is None:
+                final.append(line)
+                continue
+            do_print(args, f"FINAL: {assembled}")
+            for p_line in assembled:
+                final.append(tags[0] + p_line + tags[1])
+            continue
+
         sentence = clean_fragment(args, line, ["punc", "tags"])
 
         # Split sentence on ellipsis to get the verbatim fic text framing the gap.
@@ -327,21 +760,8 @@ def do_ellipses(args, item, book_arrays, soup):
 
             rest_of_first, intervening, prefix_of_end = middle_parts
 
-            # Replace the last word of fic_pre with the book's version (correct
-            # punctuation, e.g. "now" in fic → "now." from book).
-            if start_end_word and fic_pre:
-                fic_words = fic_pre.split()
-                if fic_words and clean_fragment(args, fic_words[-1], ["total"]) == clean_fragment(args, start_end_word, ["total"]):
-                    fic_words[-1] = start_end_word
-                    fic_pre = " ".join(fic_words)
-
-            # Replace the first word of fic_post with the book's version (correct
-            # case and punctuation, e.g. "Try" in fic → "try" from book mid-sentence).
-            if end_start_word and fic_post:
-                fic_post_words = fic_post.split()
-                if fic_post_words and clean_fragment(args, fic_post_words[0], ["total"]) == clean_fragment(args, end_start_word, ["total"]):
-                    fic_post_words[0] = end_start_word
-                    fic_post = " ".join(fic_post_words)
+            fic_pre = fix_edge_word(args, fic_pre, start_end_word, -1)
+            fic_post = fix_edge_word(args, fic_post, end_start_word, 0)
 
             if not start_embedded and not end_embedded:
                 # Normal case: fic_pre and fic_post are book fragments, so the entire
@@ -426,9 +846,13 @@ def determine_chapter(args, lines, book_arrays):
             continue
 
         # Check if this line contains an ellipsis.
-        regex = "[ ]?[\\[]?([.][.][.]+|…+|([.] )([.] )([.] )+)[\\]]?[ ]?"
+        regex = ELLIPSIS_REGEX
         m1 = re.search(regex, line)
         if m1 == None:
+            continue
+
+        if args.embedded:
+            chapters, prev = determine_chapter_embedded(args, line, book_arrays, chapters, prev, regex)
             continue
 
         sentence = clean_fragment(args, line, ["punc", "tags"])
