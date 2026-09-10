@@ -116,17 +116,11 @@ def check_files(args):
         print(f"Error: book file {args.book_filename} does not exist.", file=sys.stderr)
         exit(1)
 
+# The output epub goes beside the fic it came from, so the name it is checked
+# against is the name it is actually written to.
 def get_ellipsis_filename(path):
-    broken_path = path.split("/")
-    if len(broken_path) > 1:
-        path_dir = "/".join(broken_path[:len(broken_path) - 1]) + "/"
-    else:
-        path_dir = ""
-
-    filename = broken_path[len(broken_path) - 1]
-    filename = "ellipsis_" + filename
-    broken_filename = filename.split(".")
-    name = ".".join(broken_filename[:len(broken_filename) - 1])
+    path_dir, filename = os.path.split(path)
+    name = os.path.splitext("ellipsis_" + filename)[0]
 
     num_to_add = 0
 
@@ -134,20 +128,17 @@ def get_ellipsis_filename(path):
     found = False
     while not found:
         if num_to_add == 0:
-            path_to_check = path_dir + name + ".epub"
+            candidate = name + ".epub"
         else:
-            path_to_check = path_dir + name + "_" + str(num_to_add) + ".epub"
-        
+            candidate = name + "_" + str(num_to_add) + ".epub"
+
+        path_to_check = os.path.join(path_dir, candidate)
+
         if not os.path.exists(path_to_check):
             found = True
-            if num_to_add == 0:
-                final_filename = filename
-            else:
-                final_filename = name + "_" + str(num_to_add) + ".epub"
-            
+            final_filename = path_to_check
         else:
             num_to_add += 1
-
 
     return final_filename
 

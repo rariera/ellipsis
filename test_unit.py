@@ -845,25 +845,25 @@ class TestTrimLines:
 class TestGetEllipsisFilename:
     def test_simple_filename_no_path(self, tmp_path):
         result = el.get_ellipsis_filename(str(tmp_path / "myfic.epub"))
-        assert result == "ellipsis_myfic.epub"
+        assert result == str(tmp_path / "ellipsis_myfic.epub")
 
     def test_filename_with_existing_file(self, tmp_path):
         # Create the first candidate so it gets a numbered suffix
         (tmp_path / "ellipsis_myfic.epub").touch()
         result = el.get_ellipsis_filename(str(tmp_path / "myfic.epub"))
-        assert result == "ellipsis_myfic_1.epub"
+        assert result == str(tmp_path / "ellipsis_myfic_1.epub")
 
     def test_filename_with_two_existing(self, tmp_path):
         (tmp_path / "ellipsis_myfic.epub").touch()
         (tmp_path / "ellipsis_myfic_1.epub").touch()
         result = el.get_ellipsis_filename(str(tmp_path / "myfic.epub"))
-        assert result == "ellipsis_myfic_2.epub"
+        assert result == str(tmp_path / "ellipsis_myfic_2.epub")
 
     def test_path_with_directory(self, tmp_path):
         subdir = tmp_path / "books"
         subdir.mkdir()
         result = el.get_ellipsis_filename(str(subdir / "myfic.epub"))
-        assert result == "ellipsis_myfic.epub"
+        assert result == str(subdir / "ellipsis_myfic.epub")
 
 
 # ===========================================================================
@@ -972,7 +972,7 @@ class TestDoPrint:
 
 class TestGetEllipsisFilenameBare:
     def test_bare_filename_hits_empty_path_dir(self, monkeypatch):
-        # When there's no "/" in the path, path_dir = "" (line 100)
+        # When there's no "/" in the path, path_dir = "", so the name stays bare
         monkeypatch.chdir("/tmp")
         result = el.get_ellipsis_filename("somefic.epub")
         assert result == "ellipsis_somefic.epub"
