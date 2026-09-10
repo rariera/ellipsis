@@ -1,7 +1,7 @@
 # ellipsis
 
 Reading-the-books fanfiction almost always includes passages from the
-source books, but for copyright reasons the passages tend to get shortened with
+source books, but for copyright reasons the passages tend to be shortened with
 ellipses ("He looked up at the sky and saw ... until the sky looked back"). This
 generally fixes the copyright issue, but negatively impacts readability, which can
 be especially frustrating if you already have the source book.
