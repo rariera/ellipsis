@@ -27,7 +27,8 @@ pip install EbookLib beautifulsoup4
 ## Usage
 
 ```
-python3 ellipsis.py [-v] [-p] [-e] <fic_epub> <book_epub>```
+python3 ellipsis.py [-v] [-p] [-e] <fic_epub> <book_epub>
+```
 
 The result is written beside the fic as `ellipsis_<fic_epub>`, keeping the fic's
 title, author and identifier. An existing file of that name is never overwritten —
