@@ -10,11 +10,18 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Run the tool:
 ```
-python ellipsis.py <fic_epub> <book_epub> [-v] [-p] [-e]
+python3 ellipsis.py <fic_epub> <book_epub> [-v] [-p] [-e]
 ```
 - `-v` / `--verbose`: print internal processing steps to stdout
 - `-p` / `--punctuation`: ignore punctuation in fragment comparisons
 - `-e` / `--embedded`: handle the embedded case by trusting the fic's bold tags (see "Embedded mode" below)
+
+The output epub is written beside the fic as `ellipsis_<fic_epub>` (`get_ellipsis_filename`), never overwriting an existing file — it appends `_1`, `_2` and so on instead.
+
+Run the whole suite:
+```
+pytest
+```
 
 Run all unit tests:
 ```
@@ -37,8 +44,6 @@ Run the full suite with coverage:
 python3 -m coverage run -m pytest test_unit.py test_integration.py && python3 -m coverage report --include="ellipsis.py,book_functions.py,search.py"
 ```
 
-Note: `test_lookup.py` uses an older API signature (no `args` parameter) and is likely broken — use `test_unit.py` for active testing.
-
 ## Testing approach
 
 `test_unit.py` covers pure functions without any epub I/O. `test_integration.py` covers epub-dependent functions (`prepare_ebooks`, `make_book_array`, `do_book_binding`, `determine_chapter`, `do_ellipses`, `copy_chapter`, `process_chapters`).
@@ -48,6 +53,10 @@ Note: `test_lookup.py` uses an older API signature (no `args` parameter) and is 
 Integration tests use **synthetic epubs built at test time** (`conftest.py`). The synthetic epubs use invented content ("The Wandering Stone") with the same structural properties needed to exercise the code. Do not replace the synthetic fixtures with real epubs containing copyrighted text.
 
 Some fic epubs use plain `<p>` tags rather than `<p class=...>`, which is why the paragraph-detection regex in `ellipsis.py` uses `r"[<]p\b"` (a raw string — `\b` in a plain Python string is a backspace character, not a word boundary).
+
+## Local-only files
+
+`css/` holds calibre-extracted `stylesheet.css` and `nav.css`. It is deliberately untracked (listed in `.gitignore`) and kept only for reference — no code reads it, and the output epub currently ships no stylesheet at all, so the `class="calibre1"`-style attributes carried over from the fic resolve to nothing in the result. See the "Figure out getting ebooklib css working" TODO at the top of `ellipsis.py`.
 
 ## Architecture
 
