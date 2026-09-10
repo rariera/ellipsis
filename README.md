@@ -1,24 +1,14 @@
 # ellipsis
 
-Reading-the-books fanfiction quotes the source book, but almost never in full — long
-passages get shortened with ellipses ("Harry looked up at the sky... and the sky
-looked back"), on the assumption the reader already knows the book. That makes the
-fics awkward to read if you don't, or if you'd simply rather have the whole passage
-in front of you.
+Reading-the-books fanfiction almost always includes passages from the
+source books, but for copyright reasons the passages tend to get shortened with
+ellipses ("He looked up at the sky and saw ... until the sky looked back"). This
+generally fixes the copyright issue, but negatively impacts readability, which can
+be especially frustrating if you already have the source book.
 
-`ellipsis` takes such a fic (as an epub) together with an epub of the source book,
+`ellipsis` takes a reading-the-books fic (as an epub) together with an epub of the source book,
 finds the shortened quotes, recovers the missing text from the book, and writes out a
 new epub with the quotes filled back in.
-
-Roughly, per fic chapter, it:
-
-1. Splits each ellipsis paragraph into the fragments either side of the ellipses.
-2. Looks up every fragment in the book to find where it appears.
-3. Votes on which book chapter this fic chapter is reading, so lookups can be
-   confined to that chapter.
-4. Picks the most plausible start/finish pair for each quote — sharing a chapter,
-   with the middle fragments falling between them, closest to the previous quote's
-   position — and splices in the book text between them.
 
 Fragments are matched on normalised text (case and punctuation folded, HTML tags
 stripped), so quotes still match when the fic has retyped them with different
@@ -37,21 +27,19 @@ pip install EbookLib beautifulsoup4
 ## Usage
 
 ```
-python3 ellipsis.py <fic_epub> <book_epub> [-v] [-p] [-e]
-```
+python3 ellipsis.py [-v] [-p] [-e] <fic_epub> <book_epub>```
 
 The result is written beside the fic as `ellipsis_<fic_epub>`, keeping the fic's
 title, author and identifier. An existing file of that name is never overwritten —
 `_1`, `_2` and so on are appended instead.
 
 ```
-python3 ellipsis.py fics/reading_the_stone.epub books/the_wandering_stone.epub
+python3 ellipsis.py fics/reading_the_truth.epub books/the_wandering_stone.epub
 ```
 
 ### Options
 
 | Flag | Effect |
-| --- | --- |
 | `-v`, `--verbose` | Print the internal processing steps to stdout. Useful for seeing which quotes were matched and which weren't. |
 | `-p`, `--punctuation` | Ignore punctuation when comparing short fragments (1–3 words). Punctuation is already ignored for longer ones. |
 | `-e`, `--embedded` | Trust the fic's bold tags — see below. |
