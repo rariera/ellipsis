@@ -556,11 +556,12 @@ def expand_quote(args, book_arrays, chapter, prev, sentence, spans, narrations, 
     # repeats the start in the book's words. Instead the start is looked for fuzzily
     # near the finish, and swapped for the book's own wording so trimming finds it
     # exactly; failing that, the quote is left as the fic wrote it.
-    tokens, instances, start_missing = apply_fuzzy_start(args, book_arrays, tokens, instances, chapter, prev)
+    tokens, instances, start_missing = apply_fuzzy_start(args, book_arrays, tokens, instances, chapter, prev,
+                                                         looked_up)
     if start_missing:
         do_print(args, f"Start Not Found: {sentence}")
         return None, prev
-    tokens, instances = apply_fuzzy_finish(args, book_arrays, tokens, instances, chapter)
+    tokens, instances = apply_fuzzy_finish(args, book_arrays, tokens, instances, chapter, looked_up)
 
     middle_parts, _, new_prev, edge_words = assemble_line(
         args, book_arrays, instances, chapter, tokens, sentence, prev)
@@ -675,7 +676,7 @@ def extend_over_head(pieces, first_word, head, fragment):
     return max(0, first_word - head)
 
 
-def apply_fuzzy_start(args, book_arrays, tokens, instances, chapter, prev):
+def apply_fuzzy_start(args, book_arrays, tokens, instances, chapter, prev, originals=None):
     """Look for a start that has words but wasn't found, near the finish.
 
     Returns (tokens, instances, start_missing). When find_fuzzy_start finds the start,
@@ -683,13 +684,19 @@ def apply_fuzzy_start(args, book_arrays, tokens, instances, chapter, prev):
     the start and finish are pinned to the matched paragraphs. start_missing is True
     when the start needed looking for and couldn't be found; each caller decides what
     that means (embedded mode leaves the quote alone, the default path guesses).
+
+    An end needs looking for when it has words but no instance in the quote's chapter:
+    get_instances may have found a shortened version of it elsewhere in the book, which
+    choose_instances would only discard. For the same reason the search uses the fic's
+    own wording, originals (the tokens as get_fragments gave them), not the shortened
+    fragment get_instances left in tokens.
     """
     start_index, finish_index = open_edge_anchors(tokens, instances)
-    if not tokens[start_index] or not no_instances(instances[start_index]):
+    if not tokens[start_index] or instances_in_chapter(instances[start_index], chapter):
         return tokens, instances, False
     found = None
-    if not no_instances(instances[finish_index]):
-        found = find_fuzzy_start(args, book_arrays, tokens[start_index],
+    if instances_in_chapter(instances[finish_index], chapter):
+        found = find_fuzzy_start(args, book_arrays, (originals or tokens)[start_index],
                                  instances[finish_index], chapter, prev)
     if found is None:
         return tokens, instances, True
@@ -701,19 +708,20 @@ def apply_fuzzy_start(args, book_arrays, tokens, instances, chapter, prev):
     return tokens, instances, False
 
 
-def apply_fuzzy_finish(args, book_arrays, tokens, instances, chapter):
+def apply_fuzzy_finish(args, book_arrays, tokens, instances, chapter, originals=None):
     """Look for a finish that has words but wasn't found, after the start.
 
     Returns (tokens, instances). When find_fuzzy_finish finds it, its token is swapped
     for the book's own wording and both ends are pinned, as in apply_fuzzy_start.
     Otherwise nothing changes, and the quote is restored as before: to the end of the
-    start's paragraph, with the fic's finish after it.
+    start's paragraph, with the fic's finish after it. Like apply_fuzzy_start, it looks
+    when the finish has no instance in the quote's chapter, using originals' wording.
     """
     start_index, finish_index = open_edge_anchors(tokens, instances)
-    if (not tokens[finish_index] or not no_instances(instances[finish_index])
-            or no_instances(instances[start_index])):
+    if (not tokens[finish_index] or instances_in_chapter(instances[finish_index], chapter)
+            or not instances_in_chapter(instances[start_index], chapter)):
         return tokens, instances
-    found = find_fuzzy_finish(args, book_arrays, tokens[finish_index], tokens[start_index],
+    found = find_fuzzy_finish(args, book_arrays, (originals or tokens)[finish_index], tokens[start_index],
                               instances[start_index], chapter)
     if found is None:
         return tokens, instances
@@ -1017,6 +1025,7 @@ def do_ellipses(args, item, book_arrays, soup):
         do_print(args, f"Current Chapter: {chapter}")
         tokens = get_fragments(args, sentence, regex)
         do_print(args, f"Tokens: {tokens}")
+        looked_up = tokens
         instances, tokens, start_embedded, end_embedded = get_instances(args, tokens, book_arrays, chapter)
         do_print(args, f"Instances: {instances}")
         if no_instances(instances[0]) and no_instances(instances[-1]):
@@ -1028,8 +1037,8 @@ def do_ellipses(args, item, book_arrays, soup):
         # looked for fuzzily near the finish (see apply_fuzzy_start). Unlike embedded
         # mode, there's no bold to say it's book text rather than fic narration, so if
         # that fails, assemble_line still guesses from the finish or prev.
-        tokens, instances, _ = apply_fuzzy_start(args, book_arrays, tokens, instances, chapter, prev)
-        tokens, instances = apply_fuzzy_finish(args, book_arrays, tokens, instances, chapter)
+        tokens, instances, _ = apply_fuzzy_start(args, book_arrays, tokens, instances, chapter, prev, looked_up)
+        tokens, instances = apply_fuzzy_finish(args, book_arrays, tokens, instances, chapter, looked_up)
 
         # Detect fic narration between book quotes: a middle token that has text
         # but no matching book instances.  In that case the two book-quote sides

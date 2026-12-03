@@ -648,6 +648,19 @@ class TestFuzzyStart:
         result = el.apply_fuzzy_start(make_args(), self._arrays(), tokens, [[], [(0, 3)]], 0, None)
         assert result == (["She cackled, savoring the idea.", "tired and sore"], [[(0, 1)], [(0, 3)]], False)
 
+    def test_apply_searches_when_the_start_was_only_found_in_another_chapter(self):
+        # A shortened start matched in chapter 1; this quote is in chapter 0.
+        arrays = self._arrays() + [["what he said is here"]]
+        tokens = ["She cackled, savouring the idea.", "tired and sore"]
+        result = el.apply_fuzzy_start(make_args(), arrays, tokens, [[(1, 0)], [(0, 3)]], 0, None)
+        assert result == (["She cackled, savoring the idea.", "tired and sore"], [[(0, 1)], [(0, 3)]], False)
+
+    def test_apply_searches_with_the_fics_own_wording(self):
+        # get_instances left only a shortened start ("the idea."); the fic's whole start is searched for.
+        tokens, originals = ["the idea.", "tired and sore"], ["She cackled, savouring the idea.", "tired and sore"]
+        result = el.apply_fuzzy_start(make_args(), self._arrays(), tokens, [[(1, 0)], [(0, 3)]], 0, None, originals)
+        assert result[0][0] == "She cackled, savoring the idea." and result[1][0] == [(0, 1)]
+
     def test_apply_leaves_a_found_start_alone(self):
         tokens, instances = ["She cackled, savoring", "tired and sore"], [[(0, 1)], [(0, 3)]]
         assert el.apply_fuzzy_start(make_args(), self._arrays(), tokens, instances, 0, None) == (tokens, instances, False)
@@ -713,6 +726,18 @@ class TestFuzzyFinish:
         tokens = ["She cackled,", "Dionysus' kids were actually good athletes"]
         result = el.apply_fuzzy_finish(make_args(), self._arrays(), tokens, [[(0, 1), (0, 4)], []], 0)
         assert result == (["She cackled,", "Dionysus’s kids were actually good athletes,"], [[(0, 1)], [(0, 3)]])
+
+    def test_apply_searches_when_the_finish_was_only_found_in_another_chapter(self):
+        arrays = self._arrays() + [["kids were actually good"]]
+        tokens = ["She cackled,", "Dionysus' kids were actually good athletes"]
+        result = el.apply_fuzzy_finish(make_args(), arrays, tokens, [[(0, 1)], [(1, 0)]], 0)
+        assert result == (["She cackled,", "Dionysus’s kids were actually good athletes,"], [[(0, 1)], [(0, 3)]])
+
+    def test_apply_searches_for_the_finish_with_the_fics_own_wording(self):
+        tokens = ["She cackled,", "kids were actually"]
+        originals = ["She cackled,", "Dionysus' kids were actually good athletes"]
+        result = el.apply_fuzzy_finish(make_args(), self._arrays(), tokens, [[(0, 1)], [(1, 0)]], 0, originals)
+        assert result[0][1] == "Dionysus’s kids were actually good athletes,"
 
     def test_apply_leaves_a_found_finish_alone(self):
         tokens, instances = ["She cackled,", "Middle paragraph"], [[(0, 1)], [(0, 2)]]
