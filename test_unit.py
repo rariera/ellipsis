@@ -591,6 +591,45 @@ class TestFuzzyStart:
                                     "She cackled, savouring the idea.", [(0, 3)], 0, [0, 2, 0])
         assert found is None
 
+    def test_refuses_a_match_squeezed_into_too_few_words(self):
+        # 7 of the fic's 10 words match in a row: strong enough to score, but the book
+        # text is only 0.7 times as long as the fic's start.
+        arrays = [["Opening words.", "one two three four five six seven", "The finish line."]]
+        start = "one two three four five six seven eight nine ten"
+        assert el.fuzzy_score(start.split(), arrays[0][1].split())[0] >= el.FUZZY_MIN_SCORE
+        assert el.find_fuzzy_start(make_args(), arrays, start, [(0, 2)], 0, None) is None
+
+    def test_searches_prevs_paragraph_only_after_prev(self):
+        arrays = [["The previous quote ends here. She cackled, savoring the idea.", "I was tired."]]
+        found = el.find_fuzzy_start(make_args(), arrays, "She cackled, savouring the idea.", [(0, 1)], 0, [0, 0, 4])
+        assert found == ((0, 0), (0, 1), "She cackled, savoring the idea.")
+
+    def test_never_starts_before_prev_in_its_paragraph(self):
+        arrays = [["She cackled, savoring the idea. The previous quote ends here.", "I was tired."]]
+        found = el.find_fuzzy_start(make_args(), arrays, "She cackled, savouring the idea.", [(0, 1)], 0, [0, 0, 9])
+        assert found is None
+
+    def test_apply_swaps_in_the_books_wording_and_pins_both_ends(self):
+        tokens = ["She cackled, savouring the idea.", "tired and sore"]
+        result = el.apply_fuzzy_start(make_args(), self._arrays(), tokens, [[], [(0, 3)]], 0, None)
+        assert result == (["She cackled, savoring the idea.", "tired and sore"], [[(0, 1)], [(0, 3)]], False)
+
+    def test_apply_leaves_a_found_start_alone(self):
+        tokens, instances = ["She cackled, savoring", "tired and sore"], [[(0, 1)], [(0, 3)]]
+        assert el.apply_fuzzy_start(make_args(), self._arrays(), tokens, instances, 0, None) == (tokens, instances, False)
+
+    def test_apply_leaves_an_open_start_alone(self):
+        tokens, instances = ["", "tired and sore"], [[], [(0, 3)]]
+        assert el.apply_fuzzy_start(make_args(), self._arrays(), tokens, instances, 0, None) == (tokens, instances, False)
+
+    def test_apply_reports_a_start_it_cannot_find(self):
+        tokens, instances = ["Nothing in this book looks like these words.", "tired and sore"], [[], [(0, 3)]]
+        assert el.apply_fuzzy_start(make_args(), self._arrays(), tokens, instances, 0, None) == (tokens, instances, True)
+
+    def test_apply_reports_a_missing_start_when_the_finish_is_missing_too(self):
+        tokens, instances = ["She cackled, savouring the idea.", "a b c"], [[], []]
+        assert el.apply_fuzzy_start(make_args(), self._arrays(), tokens, instances, 0, None) == (tokens, instances, True)
+
 
 class TestOpenEdgeAnchors:
     def test_closed_edges_use_outer_fragments(self):
@@ -1031,15 +1070,29 @@ class TestTrimDropsBlankParagraphs:
 class TestSettlePrev:
     def test_unchanged_when_the_finish_was_found_whole(self):
         arrays = [["alpha beta gamma delta"]]
-        assert el.settle_prev(arrays, [0, 0, 1], ["a b", "c d"], ["a b", "c d"]) == [0, 0, 1]
+        assert el.settle_prev(make_args(), arrays, [0, 0, 1], ["a b", "c d"], ["a b", "c d"]) == [0, 0, 1]
 
-    def test_moves_to_paragraph_end_when_the_finish_was_shortened(self):
+    def test_moves_past_the_rest_of_a_shortened_finish(self):
+        # The fic's "I had started to believe him." against the book's "I’d started…":
+        # prev ends at "him.", so a quote starting at "Then" can still be found.
+        arrays = [["but I’d started to believe him. Then the next quote begins here."]]
+        prev = el.settle_prev(make_args(), arrays, [0, 0, 1],
+                              ["a b", "but I had started to believe him."], ["a b", "but I"])
+        assert prev == [0, 0, 5]
+
+    def test_moves_to_paragraph_end_when_the_rest_does_not_line_up(self):
         arrays = [["alpha beta gamma delta"]]
-        prev = el.settle_prev(arrays, [0, 0, 1], ["a b", "but I had started"], ["a b", "but I"])
+        prev = el.settle_prev(make_args(), arrays, [0, 0, 1], ["a b", "but I had started"], ["a b", "but I"])
         assert prev == [0, 0, 3]
 
+    def test_moves_to_paragraph_end_when_the_rest_starts_too_far_on(self):
+        arrays = [["but I’d gone off somewhere else, started to believe him."]]
+        prev = el.settle_prev(make_args(), arrays, [0, 0, 1],
+                              ["a b", "but I had started to believe him."], ["a b", "but I"])
+        assert prev == [0, 0, 9]
+
     def test_none_stays_none(self):
-        assert el.settle_prev([["a"]], None, ["a"], ["b"]) is None
+        assert el.settle_prev(make_args(), [["a"]], None, ["a"], ["b"]) is None
 
 
 class TestGetTrimParameters:
