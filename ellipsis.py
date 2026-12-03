@@ -73,8 +73,8 @@ Options to add:
 
 
 
-# Fuzzy start search (embedded mode, see find_fuzzy_start). Calibrated on one fic,
-# where every wrong paragraph scored at most 0.33 and the right ones mostly 0.44+.
+# Fuzzy start and finish searches (see fuzzy_search). Checked on five fics: wrong
+# paragraphs scored at most 0.33, right ones 0.44+ (see CLAUDE.md).
 FUZZY_MIN_WORDS = 3     # shorter starts are too easy to match by accident
 FUZZY_MIN_SCORE = 0.4   # best paragraph's score must reach this
 FUZZY_MIN_GAP = 0.2     # ... and beat the runner-up by this much
