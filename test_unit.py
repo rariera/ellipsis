@@ -535,6 +535,63 @@ class TestWordCount:
         assert tokens == [""]
 
 
+class TestFuzzyStart:
+    def test_score_is_high_for_a_close_rewording(self):
+        frag = "she cackled savouring the idea".split()
+        line = "she cackled savoring the idea then she and her sisters rose".split()
+        score, first, last, tail = el.fuzzy_score(frag, line)
+        assert score > 0.6 and (first, last, tail) == (0, 4, 0)
+
+    def test_scattered_matches_score_low(self):
+        frag = "the cat sat on the mat".split()
+        line = ("the dog ran far away and then sat down by a fire on cold nights "
+                "while the rain fell on the old mat").split()
+        assert el.fuzzy_score(frag, line)[0] < el.FUZZY_MIN_SCORE
+
+    def test_tail_counts_the_fics_unmatched_last_words(self):
+        _, _, last, tail = el.fuzzy_score("how does he do that i marvelled".split(),
+                                          "how does he do that i marveled".split())
+        assert (last, tail) == (5, 1)
+
+    def test_extend_over_tail_to_the_books_clause_end(self):
+        pieces, _ = el.split_pieces("crushed, fried, and hosed down all at the same time. Then")
+        # matched up to "at" (index 6); the fic's "once." was left over
+        assert el.extend_over_tail(pieces, 6, 1, "hosed down all at once.") == 9
+
+    def test_extend_over_tail_by_word_count_without_punctuation(self):
+        pieces, _ = el.split_pieces("as Alex reached out to touch it")
+        assert el.extend_over_tail(pieces, 1, 1, "as Alex stretched") == 2
+
+    def test_no_tail_leaves_the_end_alone(self):
+        assert el.extend_over_tail(["a", "b", "c"], 1, 0, "a b") == 1
+
+    def _arrays(self):
+        return [["Some unrelated opening words here.",
+                 "She cackled, savoring the idea. Then she and her sisters rose on their wings.",
+                 "Middle paragraph of the story.",
+                 "I was tired and sore and drained."]]
+
+    def test_finds_a_reworded_start_before_the_finish(self):
+        found = el.find_fuzzy_start(make_args(embedded=True), self._arrays(),
+                                    "She cackled, savouring the idea.", [(0, 3)], 0, None)
+        assert found == ((0, 1), (0, 3), "She cackled, savoring the idea.")
+
+    def test_refuses_a_start_too_short_to_trust(self):
+        found = el.find_fuzzy_start(make_args(embedded=True), self._arrays(),
+                                    "She cackled.", [(0, 3)], 0, None)
+        assert found is None
+
+    def test_refuses_a_weak_match(self):
+        found = el.find_fuzzy_start(make_args(embedded=True), self._arrays(),
+                                    "Nothing in this book looks like these words.", [(0, 3)], 0, None)
+        assert found is None
+
+    def test_does_not_look_before_prev(self):
+        found = el.find_fuzzy_start(make_args(embedded=True), self._arrays(),
+                                    "She cackled, savouring the idea.", [(0, 3)], 0, [0, 2, 0])
+        assert found is None
+
+
 class TestOpenEdgeAnchors:
     def test_closed_edges_use_outer_fragments(self):
         assert el.open_edge_anchors(["a b", "c d", "e f"], [[1], [2], [3]]) == (0, 2)

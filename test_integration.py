@@ -274,6 +274,24 @@ class TestDoEmbeddedParagraph:
         paragraphs, _ = _embedded(el, embedded_args, line, book_arrays, book_chapter_index)
         assert paragraphs == [f"<b>{text}</b>" for text in BOOK_CHAPTERS[0][1][0:3]]
 
+    def test_reworded_start_leaves_the_quote_alone(self, embedded_args, book_arrays, book_chapter_index):
+        # The finish is found, but the fic reworded the start; no guessing in -e mode.
+        line = ('<p><b>The pebble shone with a pale green glow ... '
+                'for the very first time.</b></p>')
+        paragraphs, prev = _embedded(el, embedded_args, line, book_arrays, book_chapter_index, prev=[0, 1, 2])
+        assert paragraphs is None
+        assert prev == [0, 1, 2]
+
+    def test_reworded_start_is_found_near_the_finish(self, embedded_args, book_arrays, book_chapter_index):
+        # The fic changed the start's last word ("reached" → "stretched"), so no exact
+        # lookup finds it; the fuzzy search does, and the book text after it follows.
+        line = ('<p><b>The stone glowed with a faint blue light as Alex stretched ... '
+                'against the rough surface of the ancient wall.</b></p>')
+        paragraphs, _ = _embedded(el, embedded_args, line, book_arrays, book_chapter_index)
+        assert paragraphs[0] == ('<b>The stone glowed with a faint blue light as Alex stretched '
+                                 'out to touch it for the very first time.</b>')
+        assert paragraphs[1:] == [f"<b>{text}</b>" for text in BOOK_CHAPTERS[0][1][1:5]]
+
     def test_strong_tag_is_treated_as_bold(self, embedded_args, book_arrays, book_chapter_index):
         expected = BOOK_CHAPTERS[0][1][4]
         line = '<p>"<strong>Alex took a deep breath ... of the ancient wall.</strong>"</p>'

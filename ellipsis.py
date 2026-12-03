@@ -7,6 +7,7 @@ import ebooklib
 from ebooklib import epub
 from bs4 import BeautifulSoup
 import re
+import difflib
 
 from book_functions import prepare_ebooks, get_heading, parse_xhtml, get_tag_action, do_book_binding
 from search import lookup_fragments, clean_fragment, find_spaceless
@@ -71,6 +72,12 @@ Options to add:
 
 
 
+# Fuzzy start search (embedded mode, see find_fuzzy_start). Calibrated on one fic,
+# where every wrong paragraph scored at most 0.33 and the right ones mostly 0.44+.
+FUZZY_MIN_WORDS = 3     # shorter starts are too easy to match by accident
+FUZZY_MIN_SCORE = 0.4   # best paragraph's score must reach this
+FUZZY_MIN_GAP = 0.2     # ... and beat the runner-up by this much
+FUZZY_WINDOW = 40       # paragraphs searched back from the finish
 # Longest book span (in paragraphs) restored without confident fragments at both ends.
 MAX_UNCONFIRMED_SPAN = 10
 # Fewest words a fragment needs before its match is trusted to anchor a long span.
@@ -531,6 +538,27 @@ def expand_quote(args, book_arrays, chapter, prev, sentence, spans, narrations, 
         do_print(args, f"Not Found: {sentence}")
         return None, prev
 
+    # The bold says the start is book text, so if it has words but none of them could
+    # be found, the fic has reworded it. assemble_line would guess where the quote
+    # begins from the finish or prev, and on real fics that guess skips text or
+    # repeats the start in the book's words. Instead the start is looked for fuzzily
+    # near the finish, and swapped for the book's own wording so trimming finds it
+    # exactly; failing that, the quote is left as the fic wrote it.
+    start_index, finish_index = open_edge_anchors(tokens, instances)
+    if tokens[start_index] and no_instances(instances[start_index]):
+        found = None
+        if not no_instances(instances[finish_index]):
+            found = find_fuzzy_start(args, book_arrays, tokens[start_index],
+                                     instances[finish_index], chapter, prev)
+        if found is None:
+            do_print(args, f"Start Not Found: {sentence}")
+            return None, prev
+        start, finish, book_text = found
+        do_print(args, f"Fuzzy Start: {book_text!r} at {start}")
+        tokens, instances = list(tokens), list(instances)
+        tokens[start_index], instances[start_index] = book_text, [start]
+        instances[finish_index] = [finish]
+
     middle_parts, _, new_prev, edge_words = assemble_line(
         args, book_arrays, instances, chapter, tokens, sentence, prev)
     if middle_parts is None:
@@ -574,6 +602,85 @@ def expand_quote(args, book_arrays, chapter, prev, sentence, spans, narrations, 
         return None, prev
 
     return paragraphs, new_prev
+
+
+def fuzzy_score(frag_tokens, line_tokens):
+    """How well frag_tokens appear in line_tokens: (score, first, last, tail).
+
+    score is the share of the fragment's words found in order, scaled down when the
+    matches are spread out, so a handful of common words scattered across a long
+    paragraph doesn't pass for a match. first/last are the line-token indexes of the
+    matched stretch; tail is how many of the fragment's own last words went unmatched.
+    """
+    blocks = [b for b in difflib.SequenceMatcher(None, frag_tokens, line_tokens, autojunk=False)
+              .get_matching_blocks() if b.size]
+    if not blocks:
+        return 0.0, None, None, 0
+    matched = sum(b.size for b in blocks)
+    first, last = blocks[0].b, blocks[-1].b + blocks[-1].size - 1
+    score = (matched / len(frag_tokens)) * (matched / max(last - first + 1, len(frag_tokens)))
+    tail = len(frag_tokens) - (blocks[-1].a + blocks[-1].size)
+    return score, first, last, tail
+
+# A piece that closes a clause, for lining the fic's last words up with the book's.
+CLAUSE_END = re.compile(r"[,.;:!?…\"”’)]$")
+
+def extend_over_tail(pieces, last_word, tail, fragment):
+    """Move a fuzzy match's end over the book's version of the fic's unmatched last words.
+
+    "I marvelled." against "I marveled." matches only up to "I"; ending there would
+    leave the book's "marveled." to follow the fic's "marvelled.". When the fic's start
+    ends a clause, the end moves to the book's next clause end, a few words at most
+    ("all at once." → "all at the same time."); otherwise by the number of words left.
+    """
+    if tail <= 0:
+        return last_word
+    limit = min(len(pieces) - 1, last_word + tail + 3)
+    if CLAUSE_END.search(fragment.rstrip()):
+        for word in range(last_word + 1, limit + 1):
+            if CLAUSE_END.search(pieces[word]):
+                return word
+    return min(len(pieces) - 1, last_word + tail)
+
+
+def find_fuzzy_start(args, book_arrays, start_token, finish_instances, chapter, prev):
+    """Embedded mode: find a start the fic reworded, near its finish.
+
+    The bold says the start is book text, and the finish has been found, so the start
+    lies shortly before the finish, and after prev when that's in the same chapter.
+    Each paragraph in that window is scored with fuzzy_score. The best is accepted
+    only when it's strong (FUZZY_MIN_SCORE) and clearly ahead of the runner-up
+    (FUZZY_MIN_GAP). Returns (start_instance, finish_instance, book_text), where
+    book_text is the book's own wording of the matched stretch, or None.
+    """
+    frag_tokens = clean_fragment(args, start_token, ["total"]).split()
+    if len(frag_tokens) < FUZZY_MIN_WORDS:
+        return None
+
+    scored = []
+    for finish in instances_in_chapter(finish_instances, chapter):
+        finish_chapter, finish_line = finish
+        low = max(0, finish_line - FUZZY_WINDOW)
+        if prev is not None and prev[0] == finish_chapter and prev[1] <= finish_line:
+            low = max(low, prev[1])
+        for line in range(low, finish_line + 1):
+            pieces, joiners = split_pieces(book_arrays[finish_chapter][line])
+            score, first, last, tail = fuzzy_score(frag_tokens, clean_tokens(args, pieces))
+            if first is not None:
+                scored.append((score, (finish_chapter, line), finish, pieces, joiners, first, last, tail))
+
+    if not scored:
+        return None
+    scored.sort(key=lambda entry: entry[0], reverse=True)
+    best = scored[0]
+    runner_up = scored[1][0] if len(scored) > 1 else 0.0
+    if best[0] < FUZZY_MIN_SCORE or best[0] - runner_up < FUZZY_MIN_GAP:
+        return None
+
+    _, start, finish, pieces, joiners, first, last, tail = best
+    first_word = token_to_word(args, pieces, first)
+    last_word = extend_over_tail(pieces, token_to_word(args, pieces, last), tail, start_token)
+    return start, finish, join_pieces(pieces, joiners, first_word, last_word + 1)
 
 
 def settle_prev(book_arrays, prev, looked_up, effective):
