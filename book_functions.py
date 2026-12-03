@@ -5,7 +5,7 @@ from ebooklib import epub
 from bs4 import BeautifulSoup
 import sys
 
-from search import make_book_array
+from search import make_book_array, quote_style
 
 OPENING = 0
 CLOSING = 1
@@ -24,7 +24,12 @@ def prepare_ebooks(fic_filename, book_filename, args=None):
                  if not isinstance(item, epub.EpubNav)]
     book_htmls = book_epub.get_items_of_type(ebooklib.ITEM_DOCUMENT)
 
-    book = make_book_array(book_htmls, args)
+    # Restored book text follows the fic's quote style (see quote_style).
+    straighten = quote_style(BeautifulSoup(item.get_content(), "html.parser").get_text()
+                             for item in fic_htmls)
+    if args is not None and getattr(args, "verbose", False) and any(straighten):
+        print(f"Straightening the book's quote marks (doubles, singles): {straighten}")
+    book = make_book_array(book_htmls, args, straighten)
 
     return output, fic_htmls, book
 

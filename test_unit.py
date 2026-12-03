@@ -197,6 +197,40 @@ class TestCleanFragmentHyphens:
         assert sr.clean_fragment(make_args(), "Half-Blood Hill", ["punc", "tags"]) == "Half-Blood Hill"
 
 
+class TestQuoteStyle:
+    def test_straight_fic_straightens_both_kinds(self):
+        assert sr.quote_style(['"Hi," she said. "It\'s me."', "Don't."]) == (True, True)
+
+    def test_curly_fic_is_left_alone(self):
+        assert sr.quote_style(["“Hi,” she said. “It’s me.”"]) == (False, False)
+
+    def test_kinds_are_judged_separately(self):
+        assert sr.quote_style(['"It’s me," she said.']) == (True, False)
+
+    def test_a_fic_with_no_marks_is_left_alone(self):
+        assert sr.quote_style(["No quotes here."]) == (False, False)
+
+    def test_a_few_curly_marks_are_tolerated(self):
+        texts = ['"a"'] * 20 + ["“b”"]   # 40 straight, 2 curly
+        assert sr.quote_style(texts)[0] is True
+
+    def test_straighten_quotes(self):
+        text = "“It’s ‘odd’,” she said."
+        assert sr.straighten_quotes(text, True, False) == '"It’s ‘odd’," she said.'
+        assert sr.straighten_quotes(text, False, True) == "“It's 'odd',” she said."
+        assert sr.straighten_quotes(text) == text
+
+    def test_make_book_array_straightens_only_the_raw_text(self):
+        class Item:
+            def get_content(self):
+                return "<p>“It’s here,” she said.</p>".encode()
+        plain = sr.make_book_array([Item()])
+        straight = sr.make_book_array([Item()], straighten=(True, True))
+        assert straight[0][0] == '"It\'s here," she said.'
+        assert plain[0][0] == "“It’s here,” she said."
+        assert straight.total == plain.total and straight.tags == plain.tags
+
+
 class TestCleanFragment:
     def test_removes_html_tags_with_tags_mode(self):
         args = make_args()

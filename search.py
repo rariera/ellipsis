@@ -47,11 +47,50 @@ ANY_ELLIPSIS = re.compile(r"\[?(?:\.\s?){3,}\]?|…+")
 ELLIPSIS_MARK = "zzellipsiszz"
 
 
-def make_book_array(htmls, args=None):
+# Curly quote marks, and the straight mark each becomes in straighten_quotes.
+CURLY_DOUBLES = "“”"
+CURLY_SINGLES = "‘’"
+# Share of a fic's quote marks of one kind (double or single) that must be straight
+# before the book's are straightened to match.
+STRAIGHT_SHARE = 0.95
+
+
+def quote_style(texts):
+    """(straight_doubles, straight_singles) for a fic's texts: whether it writes that
+    kind of mark straight nearly always (STRAIGHT_SHARE). False when it has none."""
+    counts = {"\"": 0, "'": 0, "doubles": 0, "singles": 0}
+    for text in texts:
+        counts["\""] += text.count('"')
+        counts["'"] += text.count("'")
+        counts["doubles"] += sum(text.count(mark) for mark in CURLY_DOUBLES)
+        counts["singles"] += sum(text.count(mark) for mark in CURLY_SINGLES)
+
+    def straight(plain, curly):
+        return plain > 0 and plain >= STRAIGHT_SHARE * (plain + curly)
+    return straight(counts["\""], counts["doubles"]), straight(counts["'"], counts["singles"])
+
+
+def straighten_quotes(text, doubles=False, singles=False):
+    """text with its curly double and/or single quote marks made straight."""
+    if doubles:
+        for mark in CURLY_DOUBLES:
+            text = text.replace(mark, '"')
+    if singles:
+        for mark in CURLY_SINGLES:
+            text = text.replace(mark, "'")
+    return text
+
+
+def make_book_array(htmls, args=None, straighten=(False, False)):
     """Build raw and pre-cleaned book arrays from epub HTML items.
 
     Pre-cleaning at load time means lookup_fragments can compare against
     already-cleaned strings rather than re-cleaning on every call.
+
+    straighten is (doubles, singles), from the fic's quote_style: the book's curly
+    marks of each kind are made straight, so restored text matches a fic that writes
+    them straight. Every comparison treats curly and straight marks alike, so this
+    only changes what's output.
     """
     if args is None:
         class _DefaultArgs:
@@ -66,7 +105,7 @@ def make_book_array(htmls, args=None):
         soup = BeautifulSoup(item.get_content(), 'html.parser')
         raw_paras, total_paras, tags_paras = [], [], []
         for para in soup.find_all("p"):
-            text = para.get_text()
+            text = straighten_quotes(para.get_text(), *straighten)
             raw_paras.append(text)
             total_paras.append(clean_fragment(args, text, ["total"]))
             tags_paras.append(clean_fragment(args, text, LOOKUP_TAGS_MODES))
