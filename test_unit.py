@@ -283,6 +283,12 @@ class TestGetTagType:
     def test_complete_tag(self):
         assert bf.get_tag_type("br/") == bf.COMPLETE
 
+    def test_comment_is_complete(self):
+        assert bf.get_tag_type("!--chapter content--") == bf.COMPLETE
+
+    def test_closing_style_comment_is_complete(self):
+        assert bf.get_tag_type("!--/chapter content--") == bf.COMPLETE
+
 
 class TestGetInnards:
     def test_opening_innards(self):
@@ -358,6 +364,21 @@ class TestParseXhtml:
     def test_empty_string(self):
         lines = bf.parse_xhtml("")
         assert lines == []
+
+    def test_comment_does_not_swallow_following_content(self):
+        # AO3 chapter files wrap the chapter text in comments like these.
+        text = ('<!--chapter content-->\n<div class="userstuff1">\n'
+                '<p>First</p>\n<p>Second</p>\n</div>\n<!--/chapter content-->\n'
+                '<p>End notes</p>')
+        lines = bf.parse_xhtml(text)
+        assert "<p>First</p>" in lines
+        assert "<p>Second</p>" in lines
+        assert "<p>End notes</p>" in lines
+
+    def test_comment_inside_paragraph_stays_in_line(self):
+        text = "<p>Before<!-- note -->after</p>"
+        lines = bf.parse_xhtml(text)
+        assert lines == ["<p>Before<!-- note -->after</p>"]
 
 
 # ===========================================================================

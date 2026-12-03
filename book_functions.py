@@ -136,7 +136,11 @@ def make_line(text, start, finish):
     return text[start:finish + 1]
 
 def get_tag_type(innards):
-    if innards[0] == "/":
+    # Comments (e.g. AO3's <!--chapter content-->) have no closing tag, so treating
+    # one as an opening tag would hold it forever and swallow the rest of the chapter.
+    if innards.startswith("!--"):
+        return COMPLETE
+    elif innards[0] == "/":
         return CLOSING
     elif innards[len(innards) - 1] == "/":
         return COMPLETE
