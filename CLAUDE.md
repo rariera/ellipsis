@@ -104,6 +104,11 @@ Behavioural rules worth knowing:
 - If a narration can't be placed — the restored passage ends exactly where the quote broke off, leaving no second half to precede — it falls back to following what was restored. Nothing is dropped either way.
 Because `get_instances` looks up *every* token, the middle spans of a group already have book positions (`instances[1:-1]`, which `filter_by_middle` also uses), which is what makes the threading possible without touching `trim_lines` or anything else the default path shares.
 
+Lookup rules that only apply in embedded mode, since the bold settles which text is book text:
+- **One-word pieces are searched for** (`get_fragments` blanks them on the default path) and kept only if they occur exactly once in the chapter (`drop_ambiguous_words`); otherwise they go back to `""`. Words are counted by `word_count`, which ignores punctuation-only words, so `'But - "'` is one word.
+- **Long spans** are trusted when each end is either at least `MIN_CONFIDENT_WORDS` words or unique in the chapter (`is_confident_span`; see Instance selection).
+- **`prev` after a shortened finish** (`settle_prev`): when `get_instances` could only find a shortened finish, the fic's wording differs and the quote runs on past the shortened part, so `prev` moves to the end of that paragraph rather than inside text this quote already restored.
+
 ### Instance selection logic (`choose_instances`)
 
 `get_fragments` returns all fragments (start, any middles, finish) as a flat list. A `""` at either end is an **open edge**: the quote runs on past the ellipsis. Punctuation-only pieces are skipped in the middle but become `""` at the edges, because the closing `"` in `Dirty rotten ..."` means the same as a bare trailing `...`. `get_instances` looks up each one and returns `(instances, effective_tokens, start_embedded, end_embedded)`. `start_embedded`/`end_embedded` are True when the embedded fallback fired **and** the matched sub-fragment is at least 3 words long (shorter sub-fragments are too ambiguous to reliably indicate an embedded boundary). Given those candidate instance lists:
@@ -114,7 +119,7 @@ Because `get_instances` looks up *every* token, the middle spans of a group alre
 4. `choose_by_proximity` — pick the start instance closest (from below) to the first finish instance
 5. `choose_by_prev` — among remaining candidates, pick the instance closest to (and after) `prev`
 
-A span longer than `MAX_UNCONFIRMED_SPAN` paragraphs is restored only when both ends are trustworthy (`is_confident_span`): at least `MIN_CONFIDENT_WORDS` words. Otherwise `assemble_line` returns no match and the quote is left as written. (This replaced a hard cap that silently restarted long spans two paragraphs before the finish.)
+A span longer than `MAX_UNCONFIRMED_SPAN` paragraphs is restored only when both ends are trustworthy (`is_confident_span`): at least `MIN_CONFIDENT_WORDS` words, or in embedded mode unique in the chapter. Otherwise `assemble_line` returns no match and the quote is left as written. (This replaced a hard cap that silently restarted long spans two paragraphs before the finish.)
 
 ### Fragment trimming (`trim_lines`, `assemble_line`)
 

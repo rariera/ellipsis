@@ -521,7 +521,10 @@ def expand_quote(args, book_arrays, chapter, prev, sentence, spans, narrations, 
 
     # The bold tags already told us this is book text, so the embedded fallback's
     # guesses about where book text starts and ends are ignored here.
+    looked_up = tokens
     instances, tokens, _, _ = get_instances(args, tokens, book_arrays, chapter)
+    effective = tokens
+    tokens, instances = drop_ambiguous_words(tokens, instances, chapter)
     do_print(args, f"Instances: {instances}")
 
     if no_instances(instances[0]) and no_instances(instances[-1]):
@@ -532,6 +535,7 @@ def expand_quote(args, book_arrays, chapter, prev, sentence, spans, narrations, 
         args, book_arrays, instances, chapter, tokens, sentence, prev)
     if middle_parts is None:
         return None, prev
+    new_prev = settle_prev(book_arrays, new_prev, looked_up, effective)
 
     rest_of_first, intervening, prefix_of_end = middle_parts
     start_end_word, end_start_word, _ = edge_words if edge_words is not None else (None, None, False)
@@ -570,6 +574,25 @@ def expand_quote(args, book_arrays, chapter, prev, sentence, spans, narrations, 
         return None, prev
 
     return paragraphs, new_prev
+
+
+def settle_prev(book_arrays, prev, looked_up, effective):
+    """Embedded mode: move prev to the end of its paragraph when the finish was only
+    found by a shortened fragment.
+
+    get_instances shortens a fragment it can't find whole. Outside embedded mode that
+    marks where book text gives way to fic narration, so the shortened end is the real
+    end. Inside bold the whole fragment is book text, and it was only shortened because
+    the fic's wording differs ("I had" for "I'd"); the quote runs on past the shortened
+    part, by an amount we can't measure. The paragraph's end is the honest estimate,
+    and it stops the next quote's prev-based guess from starting inside text this one
+    already restored.
+    """
+    if prev is None or looked_up[-1] == effective[-1]:
+        return prev
+    chapter, line, _ = prev
+    pieces, _ = split_pieces(book_arrays[chapter][line])
+    return [chapter, line, len(pieces) - 1]
 
 
 def emit_unchanged(spans, narrations, space_before):
@@ -656,7 +679,10 @@ def determine_chapter_embedded(args, line, book_arrays, chapters, prev, regex):
         do_print(args, "")
         do_print(args, "---")
         tokens = get_fragments(args, sentence, regex)
+        looked_up = tokens
         instances, tokens, *_ = get_instances(args, tokens, book_arrays, get_biggest_key(chapters))
+        effective = tokens
+        tokens, instances = drop_ambiguous_words(tokens, instances, get_biggest_key(chapters))
         if no_instances(instances[0]) and no_instances(instances[-1]):
             do_print(args, f"Not Found: {sentence}")
             continue
@@ -668,7 +694,7 @@ def determine_chapter_embedded(args, line, book_arrays, chapters, prev, regex):
 
         if given_chapter != -1:
             chapters = add_to_key(chapters, given_chapter)
-        prev = new_prev
+        prev = settle_prev(book_arrays, new_prev, looked_up, effective)
 
     return chapters, prev
 
@@ -900,8 +926,10 @@ def get_fragments(args, sentence, regex):
 
         # If there's only one word in the token, read it as empty.
         # There's not enough to go on.
-        broken = token.split(" ")
-        if len(broken) < 2:
+        # In embedded mode it's searched for anyway, and kept only if it turns out to
+        # be unique (see drop_ambiguous_words).
+        # Only words with letters or digits count: 'But - "' is one word.
+        if word_count(token) < 2 and not args.embedded:
             tokens.append("")
             continue
 
@@ -909,6 +937,31 @@ def get_fragments(args, sentence, regex):
 
     return tokens
 
+
+
+def instances_in_chapter(instances, chapter):
+    """Instances within chapter, or all of them when no chapter is known yet (-1)."""
+    return [instance for instance in instances if chapter == -1 or instance[0] == chapter]
+
+
+def drop_ambiguous_words(tokens, instances, chapter):
+    """Embedded mode: blank one-word fragments that don't occur exactly once.
+
+    get_fragments keeps one-word pieces in embedded mode, since the bold already
+    says they're book text. But a single word is usually common, and a common one
+    would anchor the quote in the wrong place, so it's only used when it's unique
+    in the chapter. Otherwise it goes back to "", as it would outside embedded mode.
+    """
+    tokens, instances = list(tokens), list(instances)
+    for index, token in enumerate(tokens):
+        if not token or word_count(token) != 1:
+            continue
+        found = instances_in_chapter(instances[index], chapter)
+        if len(found) == 1:
+            instances[index] = found
+        else:
+            tokens[index], instances[index] = "", []
+    return tokens, instances
 
 
 def fic_edges(sentence, regex):
@@ -926,6 +979,11 @@ def fic_edges(sentence, regex):
     if not contains_alnum(fic_post):
         fic_post = ""
     return fic_pre, fic_post
+
+
+def word_count(text):
+    """Number of words in text that hold a letter or digit."""
+    return sum(1 for word in text.split() if contains_alnum(word))
 
 
 def contains_alnum(token):
@@ -1062,13 +1120,20 @@ def open_edge_anchors(tokens, instances):
 def is_confident_span(args, anchor_tokens, anchor_instances, start_pos, finish_pos):
     """True when both ends of a quote can be trusted to anchor a long span.
 
-    An end is trusted when its fragment has at least MIN_CONFIDENT_WORDS words, the
-    length get_instances already treats as distinctive.
+    By default an end is trusted when its fragment has at least MIN_CONFIDENT_WORDS
+    words, the length get_instances already treats as distinctive; length there also
+    guards the boundary between fic and book text. In embedded mode the bold settles
+    that boundary, so a shorter fragment is also trusted when it pins down one place,
+    i.e. occurs exactly once in the chapter. Length still counts there too: a long
+    fragment that repeats is usually resolved correctly by choose_instances' ordering.
     """
     if start_pos is None or finish_pos is None:
         return False
-    for token in anchor_tokens:
-        if len(token.split()) < MIN_CONFIDENT_WORDS:
+    chapter = start_pos[0]
+    for token, instances in zip(anchor_tokens, anchor_instances):
+        long_enough = len(token.split()) >= MIN_CONFIDENT_WORDS
+        unique = args.embedded and len(instances_in_chapter(instances, chapter)) == 1
+        if not (long_enough or unique):
             return False
     return True
 

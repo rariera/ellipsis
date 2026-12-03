@@ -464,14 +464,75 @@ class TestFicEdges:
         assert el.fic_edges("alpha beta", ELLIPSIS_REGEX) == ("alpha beta", "")
 
 
+class TestEmbeddedOneWordFragments:
+    def test_embedded_mode_keeps_one_word_pieces(self):
+        tokens = el.get_fragments(make_args(embedded=True), "Quest ... dirty rotten", ELLIPSIS_REGEX)
+        assert tokens == ["Quest", "dirty rotten"]
+
+    def test_default_mode_still_blanks_one_word_pieces(self):
+        tokens = el.get_fragments(make_args(), "Quest ... dirty rotten", ELLIPSIS_REGEX)
+        assert tokens == ["", "dirty rotten"]
+
+    def test_unique_word_is_kept(self):
+        tokens, instances = el.drop_ambiguous_words(["Quest", "a b"], [[(0, 3)], [(0, 5)]], 0)
+        assert tokens == ["Quest", "a b"]
+        assert instances == [[(0, 3)], [(0, 5)]]
+
+    def test_repeated_word_becomes_an_open_edge(self):
+        tokens, instances = el.drop_ambiguous_words(["Quest", "a b"], [[(0, 3), (0, 9)], [(0, 5)]], 0)
+        assert tokens == ["", "a b"]
+        assert instances == [[], [(0, 5)]]
+
+    def test_uniqueness_is_judged_within_the_chapter(self):
+        tokens, instances = el.drop_ambiguous_words(["Quest"], [[(0, 3), (1, 9)]], 1)
+        assert tokens == ["Quest"]
+        assert instances == [[(1, 9)]]
+
+    def test_without_a_chapter_word_must_be_unique_overall(self):
+        tokens, _ = el.drop_ambiguous_words(["Quest"], [[(0, 3), (1, 9)]], -1)
+        assert tokens == [""]
+
+    def test_multi_word_fragments_are_untouched(self):
+        tokens, instances = el.drop_ambiguous_words(["a b"], [[(0, 1), (0, 2)]], 0)
+        assert tokens == ["a b"]
+        assert instances == [[(0, 1), (0, 2)]]
+
+
 class TestIsConfidentSpan:
+    def test_embedded_trusts_a_short_fragment_that_is_unique(self):
+        args = make_args(embedded=True)
+        assert el.is_confident_span(args, ("July passed.", "a b"), ([(0, 1)], [(0, 20)]), (0, 1), (0, 20))
+
     def test_default_mode_still_needs_three_words(self):
         args = make_args()
         assert not el.is_confident_span(args, ("July passed.", "a b c"), ([(0, 1)], [(0, 20)]), (0, 1), (0, 20))
 
+    def test_embedded_still_trusts_a_long_fragment_that_repeats(self):
+        args = make_args(embedded=True)
+        anchors = ("To fight the Minotaur", "You talk in your sleep")
+        assert el.is_confident_span(args, anchors, ([(0, 1), (0, 30)], [(0, 13)]), (0, 1), (0, 13))
+
+    def test_embedded_refuses_a_short_fragment_that_repeats(self):
+        args = make_args(embedded=True)
+        assert not el.is_confident_span(args, ("Keep walking.", "a b c"),
+                                        ([(0, 1), (0, 30)], [(0, 13)]), (0, 1), (0, 13))
+
     def test_a_missing_end_is_never_confident(self):
-        args = make_args()
+        args = make_args(embedded=True)
         assert not el.is_confident_span(args, ("a", "b"), ([], [(0, 20)]), None, (0, 20))
+
+
+class TestWordCount:
+    def test_only_words_with_letters_or_digits_count(self):
+        assert el.word_count('But - "') == 1
+
+    def test_one_real_word_is_blanked_in_default_mode(self):
+        tokens = el.get_fragments(make_args(), 'But - " ... he reeked like meat', ELLIPSIS_REGEX)
+        assert tokens[0] == ""
+
+    def test_one_real_word_with_punctuation_is_judged_by_uniqueness(self):
+        tokens, _ = el.drop_ambiguous_words(['But - "'], [[(0, 1), (0, 2)]], 0)
+        assert tokens == [""]
 
 
 class TestOpenEdgeAnchors:
@@ -908,6 +969,20 @@ class TestTrimDropsBlankParagraphs:
         tokens = ["alpha beta", "zeta eta"]
         _, intervening, _, _, _ = el.trim_lines(args, lines, tokens, [(0, 0), (0, 4)], None, False)
         assert intervening == ["delta epsilon"]
+
+
+class TestSettlePrev:
+    def test_unchanged_when_the_finish_was_found_whole(self):
+        arrays = [["alpha beta gamma delta"]]
+        assert el.settle_prev(arrays, [0, 0, 1], ["a b", "c d"], ["a b", "c d"]) == [0, 0, 1]
+
+    def test_moves_to_paragraph_end_when_the_finish_was_shortened(self):
+        arrays = [["alpha beta gamma delta"]]
+        prev = el.settle_prev(arrays, [0, 0, 1], ["a b", "but I had started"], ["a b", "but I"])
+        assert prev == [0, 0, 3]
+
+    def test_none_stays_none(self):
+        assert el.settle_prev([["a"]], None, ["a"], ["b"]) is None
 
 
 class TestGetTrimParameters:
