@@ -70,6 +70,8 @@ Some fic epubs use plain `<p>` tags rather than `<p class=...>`, which is why th
 - A match must **start on a word boundary** (so "he said" doesn't match inside "she said") but may **end mid-word** (fics drop letters: "think" for "thinking"). A plain substring test runs first and the boundary regex only on hits, since a lookbehind stops `re` using its fast literal scan.
 - When nothing matches, `spaceless_lookup` tries again in `"total"` mode with the spaces removed (`find_spaceless`, still starting on a token), so "nonmortal" finds "non-mortal" and "pile up" finds "pileup". Being total mode, this second attempt also ignores case and quote style, which is what lets short fragments like `"who?"` find `“Who?”`.
 
+`find_book_ellipsis(args, sentence, arrays)` catches a fic quoting a line whose ellipsis is the **book's own** (`"But..." Annabeth spoke.` for `“But . . .” Annabeth spoke.`), where nothing was cut. It compares the whole sentence against the book's paragraphs that contain an ellipsis (`book_ellipsis_lines`, cached on a `BookArrays`), in total mode with each ellipsis kept as `ELLIPSIS_MARK` (`clean_ellipses`), so the book must have an ellipsis in the same places and a real gap can't pass for one.
+
 `clean_fragment()` normalises text for comparison with configurable modes: `"total"` (lowercase, strip all punctuation), `"tags"` (strip HTML tags), `"punc"` (keep punctuation), `"case"` (strip non-alphanum but preserve case), `"hyphens"` (hyphens to spaces). Hyphens become spaces whenever punctuation is stripped too, so "Half-Blood" and a fic's "Half Blood" clean the same. `"punc"` text is never changed that way: it's output, or split into words that must line up with the book's.
 
 ### Core data structures
@@ -82,7 +84,7 @@ Some fic epubs use plain `<p>` tags rather than `<p class=...>`, which is why th
 
 1. `parse_xhtml(text)` → flat list of tag-bounded strings
 2. `determine_chapter()` — dry-pass: for each ellipsis paragraph, call `get_fragments` → `get_instances` → `assemble_line`, tally the returned chapter indices, return the chapter index with ≥5 votes
-3. `do_ellipses()` — real pass: same fragment/instance lookup, but calls `assemble_line` with the determined chapter index, then `trim_lines` to cut the recovered paragraph at the exact words matching the fragment boundaries
+3. `do_ellipses()` — real pass. A line whose ellipses are all the book's own (`find_book_ellipsis`) has nothing to fill: it's left as written, and skipped by the dry pass. Otherwise: same fragment/instance lookup, but calls `assemble_line` with the determined chapter index, then `trim_lines` to cut the recovered paragraph at the exact words matching the fragment boundaries
 4. `get_tags(line)` returns the paragraph's open/close tags (without `<b>`/`</b>`). Bold is applied in the assembly step: if neither `start_embedded` nor `end_embedded` (the common case), the entire reconstructed line is wrapped in `<b>...</b>` since fic_pre and fic_post are themselves book text; if the embedded fallback fired for the start or end, only the recovered book portion is bolded and the fic narrative framing is left plain.
 
 ### Embedded mode (`-e` / `--embedded`)
@@ -98,7 +100,7 @@ Opt-in path for fics that mark their book quotes with `<b>` (or `<strong>`). The
 
 Behavioural rules worth knowing:
 - **An ellipsis line with no bold is left exactly as it is.** Bold is a filter as well as a locator, which suppresses the false-positive matches short fragments cause on the default path.
-- A bold span with no ellipsis in it has no gap to fill, so it is left alone too.
+- A bold span with no ellipsis in it has no gap to fill, so it is left alone too. So is a quote whose ellipses are all the book's own (`find_book_ellipsis`); a quote mixing those with real gaps needs nothing special, since the book's ellipsis just becomes another middle fragment.
 - If nothing in the paragraph was expanded, the original line is emitted verbatim, preserving its markup.
 - Narration that interrupted a straddled quote is threaded back into the restored passage at the point it broke off, by `distribute_narrations()`: `span_tail()` takes the text running up to the interruption, `split_after_fragment()` locates its end inside the recovered text (via the existing `get_trim_parameters`), and the narration goes in there **raw** — quote marks and spacing included, since those are the very marks the fic used to close and reopen the quote, and inventing new ones would be guessing. The same rule applies at every group size, so narration never leaves the quote it belongs to and can't drift past a later quote in the same paragraph.
 - If a narration can't be placed — the restored passage ends exactly where the quote broke off, leaving no second half to precede — it falls back to following what was restored. Nothing is dropped either way.
@@ -144,5 +146,7 @@ Book lines are trimmed as **pieces**, not space-separated words: `split_pieces` 
 `edge_words` hold two candidates per side (`edge_candidates`): the whole space-separated book word ("“Iris-messaging,”") then just the matched pieces ("Blood.”" when the fic split "Half-Blood"). `fix_edge_word` uses the first that matches the fic's edge word apart from case and punctuation. `fic_edges` gives the fic's own text either side of the gaps, dropping a punctuation-only edge since the book line carries its own.
 
 ## TODO
+
+- **Decide whether the default path should bold restored text at all.** It wraps every restored line in `<b>` (see the pipeline above), but a fic that doesn't use `-e` may mark book text some other way (italics, quote marks, its own styling), or not at all, so the bold can clash with the fic's own convention. Lines the tool doesn't change, like book-ellipsis lines, are already left as written for this reason. Related: the emboldening TODO at the top of `ellipsis.py`.
 
 - **Check the fuzzy-start thresholds on a couple more fics, in both modes** (`FUZZY_MIN_SCORE` 0.4, `FUZZY_MIN_GAP` 0.2, `FUZZY_MIN_WORDS` 3, `FUZZY_WINDOW` 40, `FUZZY_MIN_LENGTH` 0.75 and `FUZZY_MAX_LENGTH` 4/3 in `ellipsis.py`). They were tuned on one fic, where every wrong paragraph scored 0.33 or less and 30 of 33 right ones scored 0.44 or more; the right ones' lengths were 0.80 to 1.17 times the fic's start. Run other fics with `-v`, with and without `-e`, look at each `Fuzzy Start:` line (and in `-e` the `Start Not Found:` refusals), and confirm the gap still holds. Check for `Trim Not Found:` lines while you're there: there were none on the first fic. The default path is the riskier one, since an unfound start there may be fic narration: on the first fic, narration scored 0.05 or less.

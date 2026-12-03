@@ -10,7 +10,7 @@ import re
 import difflib
 
 from book_functions import prepare_ebooks, get_heading, parse_xhtml, get_tag_action, do_book_binding
-from search import lookup_fragments, clean_fragment, find_spaceless
+from search import lookup_fragments, clean_fragment, find_spaceless, find_book_ellipsis
 
 """
 TODO Revisit the emboldening issues on the default path. -e/--embedded now covers fics that mark their book
@@ -529,6 +529,11 @@ def expand_quote(args, book_arrays, chapter, prev, sentence, spans, narrations, 
     do_print(args, f"Current Chapter: {chapter}")
     do_print(args, f"Quote: {sentence}")
 
+    if find_book_ellipsis(args, sentence, book_arrays) is not None:
+        # Its ellipses are the book's own: nothing was cut, so it stays as written.
+        do_print(args, f"Book Ellipsis: {sentence}")
+        return None, prev
+
     tokens = get_fragments(args, sentence, regex)
     do_print(args, f"Tokens: {tokens}")
 
@@ -824,7 +829,7 @@ def determine_chapter_embedded(args, line, book_arrays, chapters, prev, regex):
             continue
 
         sentence = build_quote_sentence(payload, regex)
-        if not has_ellipsis(sentence, regex):
+        if not has_ellipsis(sentence, regex) or find_book_ellipsis(args, sentence, book_arrays) is not None:
             continue
 
         do_print(args, "")
@@ -892,6 +897,12 @@ def do_ellipses(args, item, book_arrays, soup):
             continue
 
         sentence = clean_fragment(args, line, ["punc", "tags"])
+
+        if find_book_ellipsis(args, sentence, book_arrays) is not None:
+            # Its ellipses are the book's own, so nothing was cut: it stays as written.
+            do_print(args, f"Book Ellipsis: {sentence}")
+            final.append(line)
+            continue
 
         # Split sentence on ellipsis to get the verbatim fic text framing the gap.
         fic_pre, fic_post = fic_edges(sentence, regex)
@@ -1036,6 +1047,8 @@ def determine_chapter(args, lines, book_arrays):
             continue
 
         sentence = clean_fragment(args, line, ["punc", "tags"])
+        if find_book_ellipsis(args, sentence, book_arrays) is not None:
+            continue
 
         do_print(args, "")
         do_print(args, "")

@@ -776,6 +776,44 @@ class TestChooseByProximity:
         assert el.choose_by_proximity(starts, finishes) == ([(0, 2)], [(0, 5)])
 
 
+class TestBookEllipsis:
+    BOOK = [["Opening line.", "“But . . .” Annabeth spoke. I could tell her mind was racing.",
+             "But I said nothing. Annabeth spoke at last."]]
+
+    def test_clean_ellipses_marks_every_style_alike(self):
+        args = make_args()
+        assert (sr.clean_ellipses(args, '"But..." Annabeth spoke.')
+                == sr.clean_ellipses(args, "“But . . .” Annabeth spoke.")
+                == sr.clean_ellipses(args, "But… Annabeth spoke")
+                == f"but {sr.ELLIPSIS_MARK} annabeth spoke")
+
+    def test_finds_a_line_whose_ellipsis_is_the_books(self):
+        assert sr.find_book_ellipsis(make_args(), '"But..." Annabeth spoke.', self.BOOK) == (0, 1)
+
+    def test_a_real_gap_is_not_a_book_ellipsis(self):
+        # The words either side are adjacent in the book, but with no ellipsis there.
+        assert sr.find_book_ellipsis(make_args(), "But I said nothing ... Annabeth spoke at last.", self.BOOK) is None
+
+    def test_words_must_be_whole(self):
+        assert sr.find_book_ellipsis(make_args(), '"ut..." Annabeth spoke.', self.BOOK) is None
+
+    def test_an_ellipsis_alone_is_not_enough(self):
+        assert sr.find_book_ellipsis(make_args(), "...", self.BOOK) is None
+
+    def test_book_arrays_cache_their_ellipsis_lines(self):
+        args = make_args()
+        arrays = sr.BookArrays(self.BOOK, [[sr.clean_fragment(args, l, ["total"]) for l in self.BOOK[0]]],
+                               [[sr.clean_fragment(args, l, ["tags"]) for l in self.BOOK[0]]])
+        assert sr.find_book_ellipsis(args, '"But..." Annabeth spoke.', arrays) == (0, 1)
+        assert arrays._ellipsis_lines is sr.book_ellipsis_lines(args, arrays)
+
+    def test_embedded_quote_with_the_books_ellipsis_is_left_alone(self):
+        line = '<p><b>"But..." Annabeth spoke.</b></p>'
+        paragraphs, prev = el.do_embedded_paragraph(make_args(embedded=True), line, self.BOOK, 0, [0, 0, 1],
+                                                    el.ELLIPSIS_REGEX)
+        assert paragraphs is None and prev == [0, 0, 1]
+
+
 class TestTrimMissReport:
     def test_unplaceable_start_is_reported(self, capsys):
         el.trim_lines(make_args(verbose=True), ["Instantly, I felt better. Strength surged back."],

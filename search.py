@@ -41,6 +41,11 @@ LOOKUP_TAGS_MODES = ["tags", "hyphens"]
 # Hyphen characters: ASCII, Unicode hyphen, non-breaking hyphen.
 HYPHENS = ("-", "\u2010", "\u2011")
 
+# An ellipsis as either a fic or the book writes it ("...", ". . .", "…", "[...]"), and
+# the word it becomes in clean_ellipses, so cleaning keeps track of where it was.
+ANY_ELLIPSIS = re.compile(r"\[?(?:\.\s?){3,}\]?|…+")
+ELLIPSIS_MARK = "zzellipsiszz"
+
 
 def make_book_array(htmls, args=None):
     """Build raw and pre-cleaned book arrays from epub HTML items.
@@ -170,6 +175,43 @@ def spaceless_lookup(args, fragment, arrays, preferred_chapter=None):
         if found:
             return found
     return [hit for x in range(len(arrays)) for hit in _search(x)]
+
+
+def clean_ellipses(args, text):
+    """Total-mode text with each ellipsis kept as ELLIPSIS_MARK."""
+    return clean_fragment(args, ANY_ELLIPSIS.sub(f" {ELLIPSIS_MARK} ", text), ["total"])
+
+
+def book_ellipsis_lines(args, arrays):
+    """(chapter, line, clean_ellipses text) for every book paragraph with an ellipsis.
+    Cached on a BookArrays; worked out afresh for a plain list."""
+    cached = getattr(arrays, "_ellipsis_lines", None)
+    if cached is not None:
+        return cached
+    lines = [(x, y, clean_ellipses(args, line))
+             for x, chapter in enumerate(arrays) for y, line in enumerate(chapter)
+             if ANY_ELLIPSIS.search(line)]
+    if isinstance(arrays, BookArrays):
+        arrays._ellipsis_lines = lines
+    return lines
+
+
+def find_book_ellipsis(args, sentence, arrays):
+    """Where the book has the whole of sentence, its ellipses included, or None.
+
+    A fic sometimes quotes a line that has an ellipsis in the book itself ('"But..."
+    Annabeth spoke.' for '“But . . .” Annabeth spoke.'). Then nothing was cut, and the
+    ellipsis isn't a gap to fill. Requiring the book's ellipsis in the same place
+    keeps a real gap from passing for one.
+    """
+    target = clean_ellipses(args, sentence)
+    if ELLIPSIS_MARK not in target or not target.replace(ELLIPSIS_MARK, "").strip():
+        return None
+    pattern = re.compile(r"(?<!\w)" + re.escape(target) + r"(?!\w)")
+    for x, y, line in book_ellipsis_lines(args, arrays):
+        if target in line and pattern.search(line):
+            return (x, y)
+    return None
 
 
 # mode: "total" = clean completely, tags = remove tags and fix punc, punc = keep punctuation, "case": total mode, but preserve letter case,
