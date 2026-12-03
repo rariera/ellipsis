@@ -18,6 +18,7 @@ quotes with bold tags, where the markup says outright which text is book text. F
 still fall back to estimating those boundaries, and the bolding there is still kind of all over the place.
 
 -> Niche, low priority: in embedded mode (-e), when the finish span of a quote isn't found in the book,
+   even by the fuzzy finish search (find_fuzzy_finish, which places most reworded finishes),
    assemble_line runs the recovered text to the end of the book line and fic_post (the fic's own bold text)
    is then appended and bolded along with it. The result is two sentences run together, both presented as
    book text, and if the unfound text actually was in that line but failed to match, it duplicates.
@@ -559,6 +560,7 @@ def expand_quote(args, book_arrays, chapter, prev, sentence, spans, narrations, 
     if start_missing:
         do_print(args, f"Start Not Found: {sentence}")
         return None, prev
+    tokens, instances = apply_fuzzy_finish(args, book_arrays, tokens, instances, chapter)
 
     middle_parts, _, new_prev, edge_words = assemble_line(
         args, book_arrays, instances, chapter, tokens, sentence, prev)
@@ -606,22 +608,31 @@ def expand_quote(args, book_arrays, chapter, prev, sentence, spans, narrations, 
 
 
 def fuzzy_score(frag_tokens, line_tokens):
-    """How well frag_tokens appear in line_tokens: (score, first, last, tail).
+    """How well frag_tokens appear in line_tokens: (score, first, last, head, tail).
 
     score is the share of the fragment's words found in order, scaled down when the
     matches are spread out, so a handful of common words scattered across a long
-    paragraph doesn't pass for a match. first/last are the line-token indexes of the
-    matched stretch; tail is how many of the fragment's own last words went unmatched.
+    paragraph doesn't pass for a match. Only the best run of consecutive matching
+    blocks counts, so a stray match on a common word well before or after the real one
+    ("Underground," he said. "Underground air always smells…") doesn't stretch it.
+    first/last are the line-token indexes of the matched stretch; head and tail are how
+    many of the fragment's own first and last words went unmatched.
     """
     blocks = [b for b in difflib.SequenceMatcher(None, frag_tokens, line_tokens, autojunk=False)
               .get_matching_blocks() if b.size]
     if not blocks:
-        return 0.0, None, None, 0
-    matched = sum(b.size for b in blocks)
-    first, last = blocks[0].b, blocks[-1].b + blocks[-1].size - 1
-    score = (matched / len(frag_tokens)) * (matched / max(last - first + 1, len(frag_tokens)))
-    tail = len(frag_tokens) - (blocks[-1].a + blocks[-1].size)
-    return score, first, last, tail
+        return 0.0, None, None, 0, 0
+    size = len(frag_tokens)
+    best = None
+    for i in range(len(blocks)):
+        matched = 0
+        for j in range(i, len(blocks)):
+            matched += blocks[j].size
+            first, last = blocks[i].b, blocks[j].b + blocks[j].size - 1
+            score = (matched / size) * (matched / max(last - first + 1, size))
+            if best is None or score > best[0]:
+                best = (score, first, last, blocks[i].a, size - (blocks[j].a + blocks[j].size))
+    return best
 
 # A piece that closes a clause, for lining the fic's last words up with the book's.
 CLAUSE_END = re.compile(r"[,.;:!?…\"”’)]$")
@@ -642,6 +653,26 @@ def extend_over_tail(pieces, last_word, tail, fragment):
             if CLAUSE_END.search(pieces[word]):
                 return word
     return min(len(pieces) - 1, last_word + tail)
+
+# A fragment that opens a clause: its first letter, past any quote marks, is a capital.
+CLAUSE_START = re.compile(r"""^[\s"“‘'(]*[A-Z0-9]""")
+
+def extend_over_head(pieces, first_word, head, fragment):
+    """Move a fuzzy match's start back over the book's version of the fic's unmatched
+    first words, as extend_over_tail does for its last ones.
+
+    "Dionysus' kids were…" against "Dionysus’s kids were…" matches from "kids"; starting
+    there would leave the book's "Dionysus’s" before the fic's "Dionysus'". When the
+    fic's finish opens a clause, the start moves back to the start of the book's clause,
+    a few words at most; otherwise by the number of words left.
+    """
+    if head <= 0:
+        return first_word
+    if CLAUSE_START.search(fragment):
+        for word in range(first_word - 1, max(0, first_word - head - 3) - 1, -1):
+            if word == 0 or CLAUSE_END.search(pieces[word - 1]):
+                return word
+    return max(0, first_word - head)
 
 
 def apply_fuzzy_start(args, book_arrays, tokens, instances, chapter, prev):
@@ -670,54 +701,127 @@ def apply_fuzzy_start(args, book_arrays, tokens, instances, chapter, prev):
     return tokens, instances, False
 
 
-def find_fuzzy_start(args, book_arrays, start_token, finish_instances, chapter, prev):
-    """Find a start the fic reworded, near its finish.
+def apply_fuzzy_finish(args, book_arrays, tokens, instances, chapter):
+    """Look for a finish that has words but wasn't found, after the start.
 
-    The finish has been found, so the start lies shortly before it, and after the end
-    of the previous quote (prev) when that's in the same chapter: in prev's own
-    paragraph only the text after it is searched, since a start before it would
-    restore text that quote already restored. Each paragraph in that window is scored
-    with fuzzy_score. The best is accepted only when it's strong (FUZZY_MIN_SCORE),
-    clearly ahead of the runner-up (FUZZY_MIN_GAP), and about as long as the fic's
-    start (FUZZY_MIN_LENGTH to FUZZY_MAX_LENGTH). Returns (start_instance,
-    finish_instance, book_text), where book_text is the book's own wording of the
-    matched stretch, or None.
+    Returns (tokens, instances). When find_fuzzy_finish finds it, its token is swapped
+    for the book's own wording and both ends are pinned, as in apply_fuzzy_start.
+    Otherwise nothing changes, and the quote is restored as before: to the end of the
+    start's paragraph, with the fic's finish after it.
     """
-    frag_tokens = clean_fragment(args, start_token, ["total"]).split()
+    start_index, finish_index = open_edge_anchors(tokens, instances)
+    if (not tokens[finish_index] or not no_instances(instances[finish_index])
+            or no_instances(instances[start_index])):
+        return tokens, instances
+    found = find_fuzzy_finish(args, book_arrays, tokens[finish_index], tokens[start_index],
+                              instances[start_index], chapter)
+    if found is None:
+        return tokens, instances
+    start, finish, book_text = found
+    do_print(args, f"Fuzzy Finish: {book_text!r} at {finish}")
+    tokens, instances = list(tokens), list(instances)
+    tokens[finish_index], instances[finish_index] = book_text, [finish]
+    instances[start_index] = [start]
+    return tokens, instances
+
+
+def fuzzy_search(args, book_arrays, fragment, places):
+    """Score fragment against each of places and return the best match, if it's clear.
+
+    places are (instance, anchor, offset): a paragraph to search, the instance found
+    for the quote's other end, and the first piece searched (earlier text in that
+    paragraph belongs to something else). The best is accepted only when the fragment
+    has at least FUZZY_MIN_WORDS words, and the match is strong (FUZZY_MIN_SCORE),
+    clearly ahead of the runner-up (FUZZY_MIN_GAP), and about as long as the fragment
+    (FUZZY_MIN_LENGTH to FUZZY_MAX_LENGTH). Returns (instance, anchor, pieces, joiners,
+    first_word, last_word, head, tail), with word indexes into pieces, or None.
+    """
+    frag_tokens = clean_fragment(args, fragment, ["total"]).split()
     if len(frag_tokens) < FUZZY_MIN_WORDS:
         return None
 
     scored = []
+    for (chapter, line), anchor, offset in places:
+        pieces, joiners = split_pieces(book_arrays[chapter][line])
+        searched = pieces[offset:]
+        score, first, last, head, tail = fuzzy_score(frag_tokens, clean_tokens(args, searched))
+        if first is not None:
+            scored.append((score, (last - first + 1) / len(frag_tokens),
+                           ((chapter, line), anchor, pieces, joiners,
+                            offset + token_to_word(args, searched, first),
+                            offset + token_to_word(args, searched, last), head, tail)))
+    if not scored:
+        return None
+    scored.sort(key=lambda entry: entry[0], reverse=True)
+    score, length, match = scored[0]
+    runner_up = scored[1][0] if len(scored) > 1 else 0.0
+    if score < FUZZY_MIN_SCORE or score - runner_up < FUZZY_MIN_GAP:
+        return None
+    if not FUZZY_MIN_LENGTH <= length <= FUZZY_MAX_LENGTH:
+        return None
+    return match
+
+
+def find_fuzzy_start(args, book_arrays, start_token, finish_instances, chapter, prev):
+    """Find a start the fic reworded, near its finish.
+
+    The finish has been found, so the start lies shortly before it (at most
+    FUZZY_WINDOW paragraphs), and after the end of the previous quote (prev) when
+    that's in the same chapter: in prev's own paragraph only the text after it is
+    searched, since a start before it would restore text that quote already restored.
+    See fuzzy_search for when a match is accepted. Returns (start_instance,
+    finish_instance, book_text), where book_text is the book's own wording of the
+    matched stretch, or None.
+    """
+    places = []
     for finish in instances_in_chapter(finish_instances, chapter):
         finish_chapter, finish_line = finish
         low = max(0, finish_line - FUZZY_WINDOW)
         if prev is not None and prev[0] == finish_chapter and prev[1] <= finish_line:
             low = max(low, prev[1])
         for line in range(low, finish_line + 1):
-            pieces, joiners = split_pieces(book_arrays[finish_chapter][line])
             offset = 0
             if prev is not None and (prev[0], prev[1]) == (finish_chapter, line):
                 offset = max(0, prev[2] + 1)
-            searched = pieces[offset:]
-            score, first, last, tail = fuzzy_score(frag_tokens, clean_tokens(args, searched))
-            if first is not None:
-                scored.append((score, (finish_chapter, line), finish, pieces, joiners,
-                               offset + token_to_word(args, searched, first),
-                               offset + token_to_word(args, searched, last),
-                               tail, (last - first + 1) / len(frag_tokens)))
+            places.append(((finish_chapter, line), finish, offset))
 
-    if not scored:
+    match = fuzzy_search(args, book_arrays, start_token, places)
+    if match is None:
         return None
-    scored.sort(key=lambda entry: entry[0], reverse=True)
-    best = scored[0]
-    runner_up = scored[1][0] if len(scored) > 1 else 0.0
-    if best[0] < FUZZY_MIN_SCORE or best[0] - runner_up < FUZZY_MIN_GAP:
-        return None
-
-    _, start, finish, pieces, joiners, first_word, last_word, tail, length = best
-    if not FUZZY_MIN_LENGTH <= length <= FUZZY_MAX_LENGTH:
-        return None
+    start, finish, pieces, joiners, first_word, last_word, _, tail = match
     last_word = extend_over_tail(pieces, last_word, tail, start_token)
+    return start, finish, join_pieces(pieces, joiners, first_word, last_word + 1)
+
+
+def find_fuzzy_finish(args, book_arrays, finish_token, start_token, start_instances, chapter):
+    """Find a finish the fic reworded, after its start: find_fuzzy_start's mirror image.
+
+    The start has been found, so the finish lies shortly after it (at most FUZZY_WINDOW
+    paragraphs); in the start's own paragraph, only after the start fragment, when that
+    can be placed. Both ends of the match are moved over the book's version of any of
+    the fic's edge words that didn't match (extend_over_head, extend_over_tail), so
+    trimming cuts before the book's wording and prev lands after it. Returns
+    (start_instance, finish_instance, book_text), or None.
+    """
+    places = []
+    for start in instances_in_chapter(start_instances, chapter):
+        start_chapter, start_line = start
+        high = min(len(book_arrays[start_chapter]) - 1, start_line + FUZZY_WINDOW)
+        for line in range(start_line, high + 1):
+            offset = 0
+            if line == start_line and start_token:
+                words, _ = split_pieces(book_arrays[start_chapter][line])
+                located = locate_fragment(args, words, start_token.split(" "))
+                if located is not None:
+                    offset = located[1] + 1
+            places.append(((start_chapter, line), start, offset))
+
+    match = fuzzy_search(args, book_arrays, finish_token, places)
+    if match is None:
+        return None
+    finish, start, pieces, joiners, first_word, last_word, head, tail = match
+    first_word = extend_over_head(pieces, first_word, head, finish_token)
+    last_word = extend_over_tail(pieces, last_word, tail, finish_token)
     return start, finish, join_pieces(pieces, joiners, first_word, last_word + 1)
 
 
@@ -743,7 +847,7 @@ def settle_prev(args, book_arrays, prev, looked_up, effective):
     rest_tokens = clean_fragment(args, " ".join(rest), ["total"]).split()
     after = pieces[pos + 1:]
     if rest_tokens and after:
-        score, first, last, tail = fuzzy_score(rest_tokens, clean_tokens(args, after))
+        score, first, last, _, tail = fuzzy_score(rest_tokens, clean_tokens(args, after))
         if (first is not None and score >= FUZZY_MIN_SCORE
                 and token_to_word(args, after, first) <= SETTLE_MAX_SKIP):
             end = pos + 1 + token_to_word(args, after, last)
@@ -925,6 +1029,7 @@ def do_ellipses(args, item, book_arrays, soup):
         # mode, there's no bold to say it's book text rather than fic narration, so if
         # that fails, assemble_line still guesses from the finish or prev.
         tokens, instances, _ = apply_fuzzy_start(args, book_arrays, tokens, instances, chapter, prev)
+        tokens, instances = apply_fuzzy_finish(args, book_arrays, tokens, instances, chapter)
 
         # Detect fic narration between book quotes: a middle token that has text
         # but no matching book instances.  In that case the two book-quote sides

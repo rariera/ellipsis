@@ -539,8 +539,8 @@ class TestFuzzyStart:
     def test_score_is_high_for_a_close_rewording(self):
         frag = "she cackled savouring the idea".split()
         line = "she cackled savoring the idea then she and her sisters rose".split()
-        score, first, last, tail = el.fuzzy_score(frag, line)
-        assert score > 0.6 and (first, last, tail) == (0, 4, 0)
+        score, first, last, head, tail = el.fuzzy_score(frag, line)
+        assert score > 0.6 and (first, last, head, tail) == (0, 4, 0, 0)
 
     def test_scattered_matches_score_low(self):
         frag = "the cat sat on the mat".split()
@@ -549,7 +549,7 @@ class TestFuzzyStart:
         assert el.fuzzy_score(frag, line)[0] < el.FUZZY_MIN_SCORE
 
     def test_tail_counts_the_fics_unmatched_last_words(self):
-        _, _, last, tail = el.fuzzy_score("how does he do that i marvelled".split(),
+        _, _, last, _, tail = el.fuzzy_score("how does he do that i marvelled".split(),
                                           "how does he do that i marveled".split())
         assert (last, tail) == (5, 1)
 
@@ -629,6 +629,68 @@ class TestFuzzyStart:
     def test_apply_reports_a_missing_start_when_the_finish_is_missing_too(self):
         tokens, instances = ["She cackled, savouring the idea.", "a b c"], [[], []]
         assert el.apply_fuzzy_start(make_args(), self._arrays(), tokens, instances, 0, None) == (tokens, instances, True)
+
+
+class TestFuzzyFinish:
+    def _arrays(self):
+        return [["Opening words of the story.",
+                 "She cackled, savoring the idea. Then she and her sisters rose on their wings.",
+                 "Middle paragraph of the story.",
+                 "From what I’d seen, Dionysus’s kids were actually good athletes, but only two.",
+                 "Closing words."]]
+
+    def test_a_stray_early_match_does_not_stretch_the_score(self):
+        frag = "underground always smells like monsters".split()
+        line = "underground he said distastefully underground air always smells like monsters".split()
+        score, first, last, head, tail = el.fuzzy_score(frag, line)
+        assert (first, last, head, tail) == (6, 9, 1, 0)
+        assert score > 0.6
+
+    def test_extend_over_head_to_the_books_clause_start(self):
+        pieces, _ = el.split_pieces("From what I’d seen, Dionysus’s kids were actually good")
+        # matched from "kids" (index 5); the fic's "Dionysus'" was left over
+        assert el.extend_over_head(pieces, 5, 1, "Dionysus' kids were actually good") == 4
+
+    def test_extend_over_head_by_word_count_mid_clause(self):
+        pieces, _ = el.split_pieces("the one with the huge pine tree")
+        assert el.extend_over_head(pieces, 3, 1, "was the huge pine tree") == 2
+
+    def test_no_head_leaves_the_start_alone(self):
+        assert el.extend_over_head(["a", "b", "c"], 1, 0, "b c") == 1
+
+    def test_finds_a_reworded_finish_after_the_start(self):
+        found = el.find_fuzzy_finish(make_args(), self._arrays(),
+                                     "Dionysus' kids were actually good athletes", "She cackled,",
+                                     [(0, 1)], 0)
+        assert found == ((0, 1), (0, 3), "Dionysus’s kids were actually good athletes,")
+
+    def test_searches_the_starts_paragraph_only_after_the_start(self):
+        arrays = [["Then she and her sisters rose. She cackled, savoring the idea.", "Other words."]]
+        found = el.find_fuzzy_finish(make_args(), arrays, "Then she and the sisters rose.", "She cackled,",
+                                     [(0, 0)], 0)
+        assert found is None
+
+    def test_refuses_a_weak_match(self):
+        found = el.find_fuzzy_finish(make_args(), self._arrays(), "Nothing in this book looks like these words.",
+                                     "She cackled,", [(0, 1)], 0)
+        assert found is None
+
+    def test_apply_swaps_in_the_books_wording_and_pins_both_ends(self):
+        tokens = ["She cackled,", "Dionysus' kids were actually good athletes"]
+        result = el.apply_fuzzy_finish(make_args(), self._arrays(), tokens, [[(0, 1), (0, 4)], []], 0)
+        assert result == (["She cackled,", "Dionysus’s kids were actually good athletes,"], [[(0, 1)], [(0, 3)]])
+
+    def test_apply_leaves_a_found_finish_alone(self):
+        tokens, instances = ["She cackled,", "Middle paragraph"], [[(0, 1)], [(0, 2)]]
+        assert el.apply_fuzzy_finish(make_args(), self._arrays(), tokens, instances, 0) == (tokens, instances)
+
+    def test_apply_needs_a_start(self):
+        tokens, instances = ["", "Dionysus' kids were actually good athletes"], [[], []]
+        assert el.apply_fuzzy_finish(make_args(), self._arrays(), tokens, instances, 0) == (tokens, instances)
+
+    def test_apply_leaves_an_unfound_finish_as_it_was(self):
+        tokens, instances = ["She cackled,", "Nothing in this book looks like these words."], [[(0, 1)], []]
+        assert el.apply_fuzzy_finish(make_args(), self._arrays(), tokens, instances, 0) == (tokens, instances)
 
 
 class TestOpenEdgeAnchors:

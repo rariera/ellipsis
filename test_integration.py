@@ -292,6 +292,17 @@ class TestDoEmbeddedParagraph:
                                  'out to touch it for the very first time.</b>')
         assert paragraphs[1:] == [f"<b>{text}</b>" for text in BOOK_CHAPTERS[0][1][1:5]]
 
+    def test_reworded_finish_is_found_after_the_start(self, embedded_args, book_arrays, book_chapter_index):
+        # The fic changed the finish's opening words ("stretches", and a comma), so no
+        # exact lookup, whole or shortened, finds it; the fuzzy search does, and every
+        # paragraph in between is restored.
+        line = ('<p><b>The stone glowed with a faint blue light ... '
+                'The valley stretches out before him, endless and utterly silent in the cool morning air.</b></p>')
+        paragraphs, _ = _embedded(el, embedded_args, line, book_arrays, book_chapter_index)
+        assert paragraphs == [f"<b>{BOOK_CHAPTERS[0][1][0]}</b>", f"<b>{BOOK_CHAPTERS[0][1][1]}</b>",
+                              "<b>The valley stretches out before him, endless and utterly silent "
+                              "in the cool morning air.</b>"]
+
     def test_strong_tag_is_treated_as_bold(self, embedded_args, book_arrays, book_chapter_index):
         expected = BOOK_CHAPTERS[0][1][4]
         line = '<p>"<strong>Alex took a deep breath ... of the ancient wall.</strong>"</p>'
