@@ -102,12 +102,15 @@ Because `get_instances` looks up *every* token, the middle spans of a group alre
 
 ### Instance selection logic (`choose_instances`)
 
-`get_fragments` returns all fragments (start, any middles, finish) as a flat list. `get_instances` looks up each one and returns `(instances, effective_tokens, start_embedded, end_embedded)`. `start_embedded`/`end_embedded` are True when the embedded fallback fired **and** the matched sub-fragment is at least 3 words long (shorter sub-fragments are too ambiguous to reliably indicate an embedded boundary). Given those candidate instance lists:
+`get_fragments` returns all fragments (start, any middles, finish) as a flat list. A `""` at either end is an **open edge**: the quote runs on past the ellipsis. Punctuation-only pieces are skipped in the middle but become `""` at the edges, because the closing `"` in `Dirty rotten ..."` means the same as a bare trailing `...`. `get_instances` looks up each one and returns `(instances, effective_tokens, start_embedded, end_embedded)`. `start_embedded`/`end_embedded` are True when the embedded fallback fired **and** the matched sub-fragment is at least 3 words long (shorter sub-fragments are too ambiguous to reliably indicate an embedded boundary). Given those candidate instance lists:
+0. `open_edge_anchors` — an open edge has no position of its own, so the nearest fragment inward that was found anchors that side; `trim_lines` still sees the `""` and takes that paragraph from its start or to its end
 1. Filter all to the determined chapter index
 2. `find_common_chapters` — keep only start/finish pairs that share a chapter
 3. `filter_by_middle` — remove (start, finish) pairs that have no middle-fragment instance falling between them; falls back to unfiltered if all pairs are eliminated
 4. `choose_by_proximity` — pick the start instance closest (from below) to the first finish instance
 5. `choose_by_prev` — among remaining candidates, pick the instance closest to (and after) `prev`
+
+A span longer than `MAX_UNCONFIRMED_SPAN` paragraphs is restored only when both ends are trustworthy (`is_confident_span`): at least `MIN_CONFIDENT_WORDS` words. Otherwise `assemble_line` returns no match and the quote is left as written. (This replaced a hard cap that silently restarted long spans two paragraphs before the finish.)
 
 ### Fragment trimming (`trim_lines`, `assemble_line`)
 
@@ -119,3 +122,5 @@ Because `get_instances` looks up *every* token, the middle spans of a group alre
 `assemble_line` propagates `edge_words` as its 4th return value; callers that don't need it use `_`.
 
 `get_trim_parameters` skips leading fragment words that clean to empty (e.g. a bare `"` or `'`) before anchoring the search. Without this, fragments starting with a quote character would always fall back to `from_pos = end of line`, producing an empty `rest_of_first`.
+
+`fic_edges` gives the fic's own text either side of the gaps, dropping a punctuation-only edge since the book line carries its own.

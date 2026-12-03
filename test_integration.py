@@ -265,6 +265,15 @@ class TestDoEmbeddedParagraph:
         assert paragraphs[1] == f'<b>{BOOK_CHAPTERS[0][1][1]}</b>'
         assert paragraphs[2] == f'<b>{BOOK_CHAPTERS[0][1][2]}</b>" she read.'
 
+    def test_trailing_ellipsis_before_a_quote_mark_runs_to_paragraph_end(
+            self, embedded_args, book_arrays, book_chapter_index):
+        # The closing quote after the last ellipsis must not cut the passage short at
+        # the last fragment, nor be tacked on after the restored text.
+        line = ('<p><b>The stone glowed with a faint blue light ... '
+                '"The valley stretched out before him ..."</b></p>')
+        paragraphs, _ = _embedded(el, embedded_args, line, book_arrays, book_chapter_index)
+        assert paragraphs == [f"<b>{text}</b>" for text in BOOK_CHAPTERS[0][1][0:3]]
+
     def test_strong_tag_is_treated_as_bold(self, embedded_args, book_arrays, book_chapter_index):
         expected = BOOK_CHAPTERS[0][1][4]
         line = '<p>"<strong>Alex took a deep breath ... of the ancient wall.</strong>"</p>'

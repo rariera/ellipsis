@@ -416,11 +416,61 @@ class TestGetFragments:
         tokens = el.get_fragments(args, "real words here...end result here", ELLIPSIS_REGEX)
         assert len(tokens) == 2
 
+    def test_trailing_punctuation_only_piece_is_an_open_edge(self):
+        # 'Dirty rotten ..."' — the closing quote mark means the quote runs on,
+        # exactly as a bare trailing ellipsis would.
+        args = make_args()
+        tokens = el.get_fragments(args, 'He pushed me hard ... "Quest ... dirty rotten ..."', ELLIPSIS_REGEX)
+        assert tokens[-1] == ""
+        assert tokens[-2] != ""
+
+    def test_leading_punctuation_only_piece_is_an_open_edge(self):
+        args = make_args()
+        tokens = el.get_fragments(args, '"... got to make a plan', ELLIPSIS_REGEX)
+        assert tokens[0] == ""
+
+    def test_interior_punctuation_only_piece_is_still_skipped(self):
+        args = make_args()
+        tokens = el.get_fragments(args, 'alpha beta gamma ... " ... delta epsilon', ELLIPSIS_REGEX)
+        assert len(tokens) == 2
+
     def test_empty_sentence_returns_empty_tokens(self):
         args = make_args()
         tokens = el.get_fragments(args, "...", ELLIPSIS_REGEX)
         # Both sides have no content
         assert all(t == "" for t in tokens)
+
+
+class TestFicEdges:
+    def test_keeps_the_text_either_side(self):
+        assert el.fic_edges("alpha beta ... gamma delta", ELLIPSIS_REGEX) == ("alpha beta", "gamma delta")
+
+    def test_punctuation_only_edges_are_dropped(self):
+        assert el.fic_edges('"... alpha beta ..."', ELLIPSIS_REGEX) == ("", "")
+
+    def test_no_ellipsis_has_no_post(self):
+        assert el.fic_edges("alpha beta", ELLIPSIS_REGEX) == ("alpha beta", "")
+
+
+class TestIsConfidentSpan:
+    def test_default_mode_still_needs_three_words(self):
+        args = make_args()
+        assert not el.is_confident_span(args, ("July passed.", "a b c"), ([(0, 1)], [(0, 20)]), (0, 1), (0, 20))
+
+    def test_a_missing_end_is_never_confident(self):
+        args = make_args()
+        assert not el.is_confident_span(args, ("a", "b"), ([], [(0, 20)]), None, (0, 20))
+
+
+class TestOpenEdgeAnchors:
+    def test_closed_edges_use_outer_fragments(self):
+        assert el.open_edge_anchors(["a b", "c d", "e f"], [[1], [2], [3]]) == (0, 2)
+
+    def test_open_edges_move_inward_to_found_fragments(self):
+        assert el.open_edge_anchors(["", "", "c d", "e f", ""], [[], [], [1], [2], []]) == (2, 3)
+
+    def test_open_edge_with_nothing_found_inward_stays_put(self):
+        assert el.open_edge_anchors(["a b", "", ""], [[1], [], []]) == (0, 2)
 
 
 # ===========================================================================
@@ -1109,15 +1159,58 @@ class TestAssembleLine:
         assert middle_parts is not None
         assert len(middle_parts[1]) == 1  # 3-line span (indices 0,1,2) → 1 intervening
 
-    def test_large_span_capped_to_finish_minus_two(self):
-        # finish - start > 10 → start is capped to finish - 2
+    def test_long_span_with_confident_ends_is_kept_whole(self):
+        # Both ends matched on 3+ word fragments: every paragraph between is restored.
+        args = self._args()
+        arrays = [[f"line {i} alpha beta" for i in range(20)]]
+        instances = ([(0, 0)], [(0, 15)])
+        tokens = ["line 0 alpha", "line 15 alpha"]
+        middle_parts, _, _, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", None)
+        assert middle_parts is not None
+        assert middle_parts[1] == arrays[0][1:15]
+
+    def test_long_span_with_short_end_is_refused(self):
+        # A 2-word fragment is too common to trust across a long span.
         args = self._args()
         arrays = [[f"word{i} end" for i in range(20)]]
         instances = ([(0, 0)], [(0, 15)])
         tokens = ["word0 end", "word15 end"]
+        result = el.assemble_line(args, arrays, instances, -1, tokens, "test", None)
+        assert result == (None, -1, None, None)
+
+    def test_short_span_with_short_ends_is_still_restored(self):
+        args = self._args()
+        arrays = [[f"word{i} end" for i in range(20)]]
+        instances = ([(0, 0)], [(0, 10)])
+        tokens = ["word0 end", "word10 end"]
         middle_parts, _, _, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", None)
         assert middle_parts is not None
-        assert len(middle_parts[1]) == 1  # 3-line span (indices 13,14,15) → 1 intervening
+        assert len(middle_parts[1]) == 9
+
+    def test_open_finish_anchors_on_last_found_middle(self):
+        # 'a b c ... d e ...': the finish is open, so 'd e' locates the last paragraph
+        # and the text runs to its end.
+        args = self._args()
+        arrays = [["alpha beta gamma delta", "epsilon zeta", "eta theta iota kappa"]]
+        instances = [[(0, 0)], [(0, 2)], []]
+        tokens = ["alpha beta gamma", "eta theta", ""]
+        middle_parts, _, _, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", None)
+        rest_of_first, intervening, prefix_of_end = middle_parts
+        assert rest_of_first == "delta"
+        assert intervening == ["epsilon zeta"]
+        assert prefix_of_end == "eta theta iota kappa"
+
+    def test_open_start_anchors_on_first_found_middle(self):
+        # '... a b ... c d e': the start is open, so 'a b' locates the first paragraph
+        # and the text is taken from its beginning.
+        args = self._args()
+        arrays = [["alpha beta gamma delta", "epsilon zeta", "eta theta iota kappa"]]
+        instances = [[], [(0, 0)], [(0, 2)]]
+        tokens = ["", "beta gamma", "eta theta iota"]
+        middle_parts, _, _, _ = el.assemble_line(args, arrays, instances, -1, tokens, "test", None)
+        rest_of_first, intervening, prefix_of_end = middle_parts
+        assert rest_of_first == "alpha beta gamma delta"
+        assert intervening == ["epsilon zeta"]
 
     def test_finish_only_same_chapter_prev_rewinds_start(self):
         # start_pos==None, start>=2, prev in same chapter → start = prev[1], do_prev = True

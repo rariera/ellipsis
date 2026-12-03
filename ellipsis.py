@@ -71,6 +71,11 @@ Options to add:
 
 
 
+# Longest book span (in paragraphs) restored without confident fragments at both ends.
+MAX_UNCONFIRMED_SPAN = 10
+# Fewest words a fragment needs before its match is trusted to anchor a long span.
+MIN_CONFIDENT_WORDS = 3
+
 # The ellipsis marker as the fics write it: three or more dots, an ellipsis
 # character, or spaced-out dots, optionally bracketed.
 ELLIPSIS_REGEX = r"[ ]?[\[]?([.][.][.]+|…+|([.] )([.] )([.] )+)[\]]?[ ]?"
@@ -526,9 +531,7 @@ def expand_quote(args, book_arrays, chapter, prev, sentence, spans, narrations, 
     rest_of_first, intervening, prefix_of_end = middle_parts
     start_end_word, end_start_word, _ = edge_words if edge_words is not None else (None, None, False)
 
-    ellipsis_parts = re.split(regex, sentence)
-    fic_pre = ellipsis_parts[0].strip() if ellipsis_parts else ""
-    fic_post = ellipsis_parts[-1].strip() if len(ellipsis_parts) > 1 else ""
+    fic_pre, fic_post = fic_edges(sentence, regex)
 
     fic_pre = fix_edge_word(args, fic_pre, start_end_word, -1)
     fic_post = fix_edge_word(args, fic_post, end_start_word, 0)
@@ -709,9 +712,7 @@ def do_ellipses(args, item, book_arrays, soup):
         sentence = clean_fragment(args, line, ["punc", "tags"])
 
         # Split sentence on ellipsis to get the verbatim fic text framing the gap.
-        ellipsis_parts = re.split(regex, sentence)
-        fic_pre = ellipsis_parts[0].strip() if ellipsis_parts else ""
-        fic_post = ellipsis_parts[-1].strip() if len(ellipsis_parts) > 1 else ""
+        fic_pre, fic_post = fic_edges(sentence, regex)
 
         do_print(args, "")
         do_print(args, "")
@@ -874,13 +875,22 @@ def get_fragments(args, sentence, regex):
     
     raw_tokens = re.split(regex, sentence)
     tokens = []
-    for token in raw_tokens:
+    last = len(raw_tokens) - 1
+    for index, token in enumerate(raw_tokens):
         if token == "":
             tokens.append("")
             continue
         elif token == None:
             continue
         elif not contains_alnum(token):
+            # The regex's capture groups put the ellipses themselves in raw_tokens,
+            # so punctuation is normally skipped. But the first and last pieces are
+            # the quote's outer edges, and there a bare mark (e.g. the closing '"' in
+            # 'Dirty rotten ..."') means the same as nothing at all: the quote runs on
+            # past the ellipsis. Skipping it would promote the neighbouring fragment
+            # to the edge and cut the restored text short.
+            if index == 0 or index == last:
+                tokens.append("")
             continue
 
         # If there's only one word in the token, read it as empty.
@@ -894,6 +904,23 @@ def get_fragments(args, sentence, regex):
 
     return tokens
 
+
+
+def fic_edges(sentence, regex):
+    """The fic's own text before the first gap and after the last: (fic_pre, fic_post).
+
+    A piece holding only punctuation is an open edge (see get_fragments): the restored
+    book text runs to the end of its paragraph and carries its own punctuation, so the
+    fic's mark is dropped rather than tacked on after it as a duplicate.
+    """
+    parts = re.split(regex, sentence)
+    fic_pre = parts[0].strip() if parts else ""
+    fic_post = parts[-1].strip() if len(parts) > 1 else ""
+    if not contains_alnum(fic_pre):
+        fic_pre = ""
+    if not contains_alnum(fic_post):
+        fic_post = ""
+    return fic_pre, fic_post
 
 
 def contains_alnum(token):
@@ -924,9 +951,10 @@ def get_biggest_key(chapters):
 def assemble_line(args, arrays, instances, chapter_index, tokens, initial_line, prev):
     final_lines = []
 
-    start_instances = instances[0]
-    finish_instances = instances[-1]
-    middle_instances = instances[1:-1]
+    start_index, finish_index = open_edge_anchors(tokens, instances)
+    start_instances = instances[start_index]
+    finish_instances = instances[finish_index]
+    middle_instances = instances[start_index + 1:finish_index]
 
     start_pos, finish_pos = choose_instances(start_instances, finish_instances, middle_instances, chapter_index, prev)
     if start_pos == None and finish_pos == None:
@@ -977,10 +1005,16 @@ def assemble_line(args, arrays, instances, chapter_index, tokens, initial_line, 
     if start == finish:
         final_lines = [arrays[chapter][start]]
     else: 
-        # TODO Here we make a manual limit for lengths of sections, in case an instance is chosen wildly wrong.
-        # This will need to be removed for testing purposes to fix these issues.
-        if finish - start > 10:
-            start = finish - 2
+        # A long span is only trusted when both ends were matched on fragments long
+        # enough to be distinctive. Otherwise a short, common fragment may have matched
+        # the wrong place, and the quote is left as the fic wrote it rather than
+        # restored from a guessed position.
+        anchors = (tokens[start_index], tokens[finish_index])
+        if finish - start > MAX_UNCONFIRMED_SPAN and not is_confident_span(
+                args, anchors, (start_instances, finish_instances), start_pos, finish_pos):
+            do_print(args, f"Not Quality: span of {finish - start} lines without confident ends: {initial_line}")
+            do_print(args, "")
+            return None, -1, None, None
 
         for line in arrays[chapter][start:finish + 1]:
             final_lines.append(line)
@@ -996,6 +1030,42 @@ def assemble_line(args, arrays, instances, chapter_index, tokens, initial_line, 
     prev = [chapter, finish, prev_pos]
 
     return (rest_of_first, intervening, prefix_of_end), chapter, prev, edge_words
+
+def open_edge_anchors(tokens, instances):
+    """Indexes of the fragments that locate the start and finish of the quote.
+
+    Normally the outer fragments. But an outer fragment of "" is an open edge (the
+    quote runs on past the ellipsis) and has no position of its own, so the nearest
+    fragment inward that was found in the book anchors that side instead; trim_lines
+    still sees the "" edge token and takes that paragraph from its beginning or to
+    its end. Without this, a quote like 'a b c ... d e ...' would be restored from
+    its start position alone, dropping every paragraph up to 'd e'.
+    """
+    start_index, finish_index = 0, len(tokens) - 1
+    if tokens[start_index] == "" and not instances[start_index]:
+        for index in range(1, finish_index):
+            if instances[index]:
+                start_index = index
+                break
+    if tokens[finish_index] == "" and not instances[finish_index]:
+        for index in range(finish_index - 1, start_index, -1):
+            if instances[index]:
+                finish_index = index
+                break
+    return start_index, finish_index
+
+def is_confident_span(args, anchor_tokens, anchor_instances, start_pos, finish_pos):
+    """True when both ends of a quote can be trusted to anchor a long span.
+
+    An end is trusted when its fragment has at least MIN_CONFIDENT_WORDS words, the
+    length get_instances already treats as distinctive.
+    """
+    if start_pos is None or finish_pos is None:
+        return False
+    for token in anchor_tokens:
+        if len(token.split()) < MIN_CONFIDENT_WORDS:
+            return False
+    return True
 
 def trim_lines(args, final_lines, tokens, positions, prev, use_prev):
     """Returns (rest_of_first, intervening, prefix_of_end, prev_pos, edge_words).
@@ -1033,7 +1103,9 @@ def trim_lines(args, final_lines, tokens, positions, prev, use_prev):
             from_pos = 0
         else:
             from_pos = 0
-    elif positions[0] is None:
+    elif positions[0] is None or not start_fragment:
+        # No start fragment to trim after: either it wasn't found, or it's an open
+        # edge anchored on a later fragment, so the paragraph is taken from the start.
         from_pos = 0
     else:
         start_of_start, end_of_start = get_trim_parameters(args, complete_start_words, frag_start_words)
