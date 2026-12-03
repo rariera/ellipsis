@@ -238,10 +238,10 @@ class TestCleanFragment:
         assert "<p>" not in result
         assert "Hello world" in result
 
-    def test_removes_newlines_with_tags_mode(self):
+    def test_newline_becomes_a_space_with_tags_mode(self):
+        # Some books break lines inside a paragraph: the words either side stay apart.
         args = make_args()
-        result = sr.clean_fragment(args, "Hello\nworld", ["tags"])
-        assert "\n" not in result
+        assert sr.clean_fragment(args, "Hello\nworld", ["tags"]) == "Hello world"
 
     def test_curly_double_quotes_replaced(self):
         args = make_args()
@@ -1805,6 +1805,12 @@ class TestLookupWordBoundaries:
         args = make_args()
         arrays = [["then hiked up Half-Blood Hill to the pine"]]
         assert sr.lookup_fragments(args, "hiked up Half Blood Hill", arrays) == [(0, 0)]
+
+    def test_short_fragment_matches_across_a_line_break(self):
+        # A match elsewhere stops the spaceless fallback, which would otherwise hide this.
+        args = make_args()
+        arrays = [["He cleared\nhis throat.", "He cleared his desk."]]
+        assert sr.lookup_fragments(args, "He cleared his", arrays) == [(0, 0), (0, 1)]
 
     def test_dropped_hyphen_matches_precleaned_arrays(self):
         args = make_args()

@@ -259,7 +259,6 @@ def clean_fragment(args, line, modelist):
     string = line
     if "tags" in modelist:
         string = re.sub("[<][^<>]+[>]", "", string)
-        string = re.sub("\n", "", string)
 
     string = re.sub("“", "\"", string)
     string = re.sub("”", "\"", string)

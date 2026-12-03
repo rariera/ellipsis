@@ -72,7 +72,7 @@ Some fic epubs use plain `<p>` tags rather than `<p class=...>`, which is why th
 
 `find_book_ellipsis(args, sentence, arrays)` catches a fic quoting a line whose ellipsis is the **book's own** (`"But..." Annabeth spoke.` for `“But . . .” Annabeth spoke.`), where nothing was cut. It compares the whole sentence against the book's paragraphs that contain an ellipsis (`book_ellipsis_lines`, cached on a `BookArrays`), in total mode with each ellipsis kept as `ELLIPSIS_MARK` (`clean_ellipses`), so the book must have an ellipsis in the same places and a real gap can't pass for one.
 
-`clean_fragment()` normalises text for comparison with configurable modes: `"total"` (lowercase, strip all punctuation), `"tags"` (strip HTML tags), `"punc"` (keep punctuation), `"case"` (strip non-alphanum but preserve case), `"hyphens"` (hyphens to spaces). Hyphens become spaces whenever punctuation is stripped too, so "Half-Blood" and a fic's "Half Blood" clean the same. `"punc"` text is never changed that way: it's output, or split into words that must line up with the book's.
+`clean_fragment()` normalises text for comparison with configurable modes: `"total"` (lowercase, strip all punctuation), `"tags"` (strip HTML tags), `"punc"` (keep punctuation), `"case"` (strip non-alphanum but preserve case), `"hyphens"` (hyphens to spaces). Hyphens become spaces whenever punctuation is stripped too, so "Half-Blood" and a fic's "Half Blood" clean the same. `"punc"` text is never changed that way: it's output, or split into words that must line up with the book's. Line breaks inside a paragraph (some books hard-wrap their text) are spaces in every mode.
 
 ### Core data structures
 
