@@ -751,52 +751,163 @@ class TestChooseByPrev:
 
 
 # ===========================================================================
-# Section 7: ellipsis.py — compare_fragment and get_trim_parameters
+# Section 7: ellipsis.py — locate_fragment and get_trim_parameters
 # ===========================================================================
 
-class TestCompareFragment:
+class TestLocateFragment:
     def test_exact_match_returns_positions(self):
-        args = make_args()
-        complete = ["the", "quick", "brown", "fox"]
-        fragment = ["quick", "brown"]
-        result = el.compare_fragment(args, complete, fragment, 1)
+        result = el.locate_fragment(make_args(), ["the", "quick", "brown", "fox"], ["quick", "brown"])
         assert result == (1, 2)
 
     def test_mismatch_returns_none(self):
-        args = make_args()
-        complete = ["the", "slow", "brown", "fox"]
-        fragment = ["quick", "brown"]
-        result = el.compare_fragment(args, complete, fragment, 1)
+        result = el.locate_fragment(make_args(), ["the", "slow", "brown", "fox"], ["quick", "brown"])
         assert result is None
 
     def test_fragment_runs_past_end_returns_none(self):
-        args = make_args()
-        complete = ["the", "quick"]
-        fragment = ["quick", "brown"]
-        result = el.compare_fragment(args, complete, fragment, 1)
+        result = el.locate_fragment(make_args(), ["the", "quick"], ["quick", "brown"])
         assert result is None
 
     def test_case_insensitive_match(self):
-        # compare_fragment cleans with ["total"] so case differences are ignored
-        args = make_args()
-        complete = ["The", "Quick"]
-        fragment = ["the", "quick"]
-        result = el.compare_fragment(args, complete, fragment, 0)
-        assert result == (0, 1)
-
-    def test_same_case_matches(self):
-        args = make_args()
-        complete = ["the", "quick"]
-        fragment = ["the", "quick"]
-        result = el.compare_fragment(args, complete, fragment, 0)
-        assert result == (0, 1)
+        assert el.locate_fragment(make_args(), ["The", "Quick"], ["the", "quick"]) == (0, 1)
 
     def test_single_word_fragment(self):
+        assert el.locate_fragment(make_args(), ["hello", "world"], ["world"]) == (1, 1)
+
+    def test_fragment_of_only_punctuation_returns_none(self):
+        assert el.locate_fragment(make_args(), ["hello", "world"], ['"']) is None
+
+    def test_dropped_hyphen_lines_up(self):
+        # The book's one word "electric-blue" against the fic's two.
+        complete = "balled up the electric-blue socks, leaving me".split()
+        fragment = "the electric blue socks".split()
+        assert el.locate_fragment(make_args(), complete, fragment) == (2, 4)
+
+    def test_dash_joined_book_word_lines_up(self):
+        complete = "raised his sword—Mr. Brunner smiled".split()
+        fragment = "his sword Mr. Brunner".split()
+        assert el.locate_fragment(make_args(), complete, fragment) == (1, 3)
+
+    def test_standalone_quote_mark_in_book_is_skipped(self):
+        complete = ["he", "said", "“", "farewell", "now"]
+        assert el.locate_fragment(make_args(), complete, ["said", "farewell"]) == (1, 3)
+
+    def test_match_ending_mid_word_covers_the_whole_word(self):
+        # The fragment stops at "electric"; the cut belongs after "electric-blue".
+        complete = "the electric-blue socks".split()
+        assert el.locate_fragment(make_args(), complete, ["the", "electric"]) == (0, 1)
+
+    def test_last_word_may_be_a_prefix(self):
+        complete = "I frowned, thinking it over".split()
+        assert el.locate_fragment(make_args(), complete, ["frowned,", "think"]) == (1, 2)
+
+    def test_earlier_words_must_match_whole(self):
+        complete = "I frowned, thinking it over".split()
+        assert el.locate_fragment(make_args(), complete, ["frown", "thinking"]) is None
+
+
+class TestPieces:
+    def test_round_trip_is_exact(self):
+        line = "too—Mr. Brunner’s  half-blood life\xa0They — said"
+        pieces, joiners = el.split_pieces(line)
+        assert el.join_pieces(pieces, joiners) == line
+
+    def test_splits_at_dashes_hyphens_and_nbsp(self):
+        pieces, _ = el.split_pieces("too—Mr. electric-blue lead.\xa0They")
+        assert pieces == ["too", "Mr.", "electric", "blue", "lead.", "They"]
+
+    def test_join_leaves_off_the_joiner_at_the_cut(self):
+        pieces, joiners = el.split_pieces("class, too—Mr. Brunner")
+        assert el.join_pieces(pieces, joiners, 2) == "Mr. Brunner"
+
+    def test_attached_punctuation_stays_with_its_word(self):
         args = make_args()
-        complete = ["hello", "world"]
-        fragment = ["world"]
-        result = el.compare_fragment(args, complete, fragment, 1)
-        assert result == (1, 1)
+        pieces, joiners = el.split_pieces("I didn’t—” he said")
+        assert el.attached_end(args, pieces, joiners, 1) == 2
+
+    def test_text_before_keeps_the_books_dash(self):
+        pieces, joiners = el.split_pieces("I know—it sounds")
+        assert el.text_before(pieces, joiners, 2) == "I know—"
+
+    def test_text_before_can_leave_the_dash_to_the_fic(self):
+        pieces, joiners = el.split_pieces("I know—it sounds")
+        assert el.text_before(pieces, joiners, 2, keep_dash=False) == "I know"
+
+    def test_starts_with_dash(self):
+        assert el.starts_with_dash("- it sounds")
+        assert not el.starts_with_dash("it sounds")
+
+    def test_edge_candidates_whole_word_then_piece(self):
+        pieces, joiners = el.split_pieces("Camp Half-Blood.” Then")
+        assert el.edge_candidates(pieces, joiners, 2, 2) == ("Half-Blood.”", "Blood.”")
+
+
+class TestFixEdgeWordCandidates:
+    def test_whole_word_candidate_matches_first(self):
+        args = make_args()
+        result = el.fix_edge_word(args, '"Iris-messaging," Annabeth', ("“Iris-messaging,”", "“Iris"), 0)
+        assert result == "“Iris-messaging,” Annabeth"
+
+    def test_falls_back_to_the_piece(self):
+        args = make_args()
+        result = el.fix_edge_word(args, "Camp Half Blood.", ("Half-Blood.”", "Blood.”"), -1)
+        assert result == "Camp Half Blood.”"
+
+
+class TestTrimInsideWords:
+    def test_cut_after_dash_keeps_the_next_word(self):
+        args = make_args()
+        lines = ["I’d miss Latin class, too—Mr. Brunner’s crazy days.", "Next line here."]
+        tokens = ["I'd miss Latin class, too -", "Next line here."]
+        rest_of_first, _, _, _, _ = el.trim_lines(args, lines, tokens, [(0, 0), (0, 1)], None, False)
+        assert rest_of_first == "Mr. Brunner’s crazy days."
+
+    def test_cut_after_nbsp_keeps_the_next_word(self):
+        args = make_args()
+        lines = ["It wrapped around me like sheets of lead.\xa0They have misled you.", "Next line here."]
+        tokens = ["It wrapped around me like sheets of lead.", "Next line here."]
+        rest_of_first, _, _, _, _ = el.trim_lines(args, lines, tokens, [(0, 0), (0, 1)], None, False)
+        assert rest_of_first == "They have misled you."
+
+    def test_prefix_of_end_keeps_the_books_dash(self):
+        args = make_args()
+        lines = ["First line here.", "stealing from the tourists—and dumped her lunch"]
+        tokens = ["First line here.", "and dumped her lunch"]
+        _, _, prefix_of_end, _, _ = el.trim_lines(args, lines, tokens, [(0, 0), (0, 1)], None, False)
+        assert prefix_of_end == "stealing from the tourists—"
+
+    def test_prefix_of_end_leaves_the_dash_to_the_fic(self):
+        args = make_args()
+        lines = ["First line here.", "Roman stuff. I know—it sounds like torture."]
+        tokens = ["First line here.", "- it sounds like torture."]
+        _, _, prefix_of_end, _, _ = el.trim_lines(args, lines, tokens, [(0, 0), (0, 1)], None, False)
+        assert prefix_of_end == "Roman stuff. I know"
+
+
+class TestSingleLinePrev:
+    def test_prev_is_the_finish_position_without_double_counting(self):
+        args = make_args()
+        line = "w0 w1 w2 w3 start here w6 w7 finish there w10 w11"
+        _, _, _, prev_pos, _ = el.trim_lines(args, [line], ["start here", "finish there"],
+                                             [(0, 0), (0, 0)], None, False)
+        assert prev_pos == 9
+
+    def test_finish_is_only_searched_for_after_the_start(self):
+        # "the end" also occurs before the start fragment; the later copy is the finish.
+        args = make_args()
+        line = "the end came first then start here middle words the end"
+        rest, _, _, prev_pos, _ = el.trim_lines(args, [line], ["start here", "the end"],
+                                                [(0, 0), (0, 0)], None, False)
+        assert rest == "middle words"
+        assert prev_pos == 10
+
+
+class TestTrimDropsBlankParagraphs:
+    def test_blank_intervening_paragraphs_are_dropped(self):
+        args = make_args()
+        lines = ["alpha beta gamma", "\xa0", "delta epsilon", " ", "zeta eta theta"]
+        tokens = ["alpha beta", "zeta eta"]
+        _, intervening, _, _, _ = el.trim_lines(args, lines, tokens, [(0, 0), (0, 4)], None, False)
+        assert intervening == ["delta epsilon"]
 
 
 class TestGetTrimParameters:
@@ -842,6 +953,12 @@ class TestGetTrimParameters:
         start, end = el.get_trim_parameters(args, complete, fragment)
         assert start == 0
         assert end == 2  # "rolled" is index 2
+
+    def test_dropped_hyphen_finds_the_true_end(self):
+        # Word-by-word matching used to fail here and drop the rest of the line.
+        complete = "Her two friends balled up the electric-blue socks, leaving me wondering".split()
+        fragment = "Her two friends balled up the electric blue socks".split()
+        assert el.get_trim_parameters(make_args(), complete, fragment) == (0, 7)
 
     def test_leading_curly_quote_skipped(self):
         # Curly opening quote also cleans to empty and should be skipped.
@@ -1352,6 +1469,11 @@ class TestSpacelessMatching:
         arrays = sr.BookArrays([[text]], [[sr.clean_fragment(args, text, ["total"])]],
                                [[sr.clean_fragment(args, text, sr.LOOKUP_TAGS_MODES)]])
         assert sr.lookup_fragments(args, "for nonmortal transactions", arrays) == [(0, 0)]
+
+    def test_locate_fragment_falls_back_to_spaceless(self):
+        complete = "handy for non-mortal transactions—whatever that meant.".split()
+        fragment = "for nonmortal transactions".split()
+        assert el.locate_fragment(make_args(), complete, fragment) == (1, 3)
 
 
 class TestLookupFragmentsLong:

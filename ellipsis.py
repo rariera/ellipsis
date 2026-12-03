@@ -9,7 +9,7 @@ from bs4 import BeautifulSoup
 import re
 
 from book_functions import prepare_ebooks, get_heading, parse_xhtml, get_tag_action, do_book_binding
-from search import lookup_fragments, clean_fragment
+from search import lookup_fragments, clean_fragment, find_spaceless
 
 """
 TODO Revisit the emboldening issues on the default path. -e/--embedded now covers fics that mark their book
@@ -189,6 +189,8 @@ def fix_edge_word(args, text, book_word, index):
     The fic and the book often differ in case and punctuation at a quote's edges
     (e.g. the fic capitalises "Try" where the book continues mid-sentence with
     "try,"). Only swaps when the two words match apart from that.
+
+    book_word may also be a sequence of candidates, tried in order (see edge_candidates).
     """
     if not book_word or not text:
         return text
@@ -197,9 +199,11 @@ def fix_edge_word(args, text, book_word, index):
     if not words:
         return text
 
-    if clean_fragment(args, words[index], ["total"]) == clean_fragment(args, book_word, ["total"]):
-        words[index] = book_word
-        return " ".join(words)
+    candidates = [book_word] if isinstance(book_word, str) else book_word
+    for candidate in candidates:
+        if candidate and clean_fragment(args, words[index], ["total"]) == clean_fragment(args, candidate, ["total"]):
+            words[index] = candidate
+            return " ".join(words)
 
     return text
 
@@ -440,11 +444,12 @@ def split_after_fragment(args, text, fragment):
     get_trim_parameters falls back to the last word when nothing matches, which is
     also the one position with nothing left to split off, so both read as a miss.
     """
-    words = text.split(" ")
-    _, end = get_trim_parameters(args, words, fragment.split(" "))
-    if end >= len(words) - 1:
+    pieces, joiners = split_pieces(text)
+    _, end = get_trim_parameters(args, pieces, fragment.split(" "))
+    end = attached_end(args, pieces, joiners, end)
+    if end >= len(pieces) - 1:
         return None
-    return " ".join(words[:end + 1]), " ".join(words[end + 1:])
+    return join_pieces(pieces, joiners, 0, end + 1), join_pieces(pieces, joiners, end + 1)
 
 
 def render_chunks(chunks):
@@ -982,7 +987,7 @@ def assemble_line(args, arrays, instances, chapter_index, tokens, initial_line, 
     # Add context in cases where only finish_instances is given and the position of the quote isn't right at the start of the chapter.
     if start_pos == None and start >= 2:
         # prev = [chapter, line, word]
-        finish_line_words = arrays[chapter][finish].split()
+        finish_line_words, _ = split_pieces(arrays[chapter][finish])
         _, finish_trim_idx = get_trim_parameters(args, finish_line_words, tokens[-1].split())
         if finish_trim_idx + 1 > 30:
             do_print(args, "Reason: End line is long enough to stand alone.")
@@ -1073,10 +1078,11 @@ def trim_lines(args, final_lines, tokens, positions, prev, use_prev):
     rest_of_first:  book text after the start fragment on the first line.
     intervening:    middle book lines unchanged.
     prefix_of_end:  book text before the end fragment on the last line.
-    prev_pos:       word index of end of end fragment in the last line (for prev tracking).
-    edge_words:     (start_end_word, end_start_word) — the book's version of the last word
-                    of the start fragment and first word of the end fragment, or None when
-                    no genuine match was found for that side.
+    prev_pos:       piece index (see split_pieces) of end of end fragment in the last line,
+                    for prev tracking.
+    edge_words:     (start_end_word, end_start_word) — the book's versions (see
+                    edge_candidates) of the last word of the start fragment and first word
+                    of the end fragment, or None when no genuine match was found for that side.
     """
     do_print(args, f"Start Pos: {positions[0]}.")
     do_print(args, f"Finish Pos: {positions[1]}.")
@@ -1087,7 +1093,9 @@ def trim_lines(args, final_lines, tokens, positions, prev, use_prev):
     frag_start_words = start_fragment.split(" ")
     frag_finish_words = finish_fragment.split(" ")
 
-    complete_start_words = final_lines[0].split(" ")
+    # Book lines are handled as pieces (see split_pieces), so cuts can fall inside
+    # dash- and hyphen-joined words; the "words" names below are pieces.
+    complete_start_words, start_joiners = split_pieces(final_lines[0])
 
     start_end_word = None  # book's last word of start fragment, when a real match is found
     end_start_word = None  # book's first word of end fragment, when a real match is found
@@ -1099,7 +1107,7 @@ def trim_lines(args, final_lines, tokens, positions, prev, use_prev):
         elif len(final_lines) > 1:
             final_lines.pop(0)
             length = len(final_lines)
-            complete_start_words = final_lines[0].split(" ")
+            complete_start_words, start_joiners = split_pieces(final_lines[0])
             from_pos = 0
         else:
             from_pos = 0
@@ -1109,27 +1117,36 @@ def trim_lines(args, final_lines, tokens, positions, prev, use_prev):
         from_pos = 0
     else:
         start_of_start, end_of_start = get_trim_parameters(args, complete_start_words, frag_start_words)
-        from_pos = end_of_start + 1
-        # Only trust the book word when compare_fragment found a genuine match (not a fallback).
+        attached = attached_end(args, complete_start_words, start_joiners, end_of_start)
+        from_pos = attached + 1
+        # Only trust the book word when locate_fragment found a genuine match (not a fallback).
         if end_of_start < len(complete_start_words) - 1 or start_of_start != 0 or from_pos <= len(complete_start_words):
-            start_end_word = complete_start_words[end_of_start] if end_of_start < len(complete_start_words) else None
+            start_end_word = (edge_candidates(complete_start_words, start_joiners, end_of_start, attached)
+                              if end_of_start < len(complete_start_words) else None)
 
     # Determine where end fragment starts in last line, and prev_pos.
-    complete_finish_words = final_lines[length - 1].split(" ")
+    complete_finish_words, finish_joiners = split_pieces(final_lines[length - 1])
+    # On a single line the finish comes after the start, so only search past it.
+    search_from = from_pos if length == 1 else 0
+    finish_search_words = complete_finish_words[search_from:]
     if finish_fragment:
-        start_of_end = get_end_start_pos(args, complete_finish_words, frag_finish_words)
-        if start_of_end == len(complete_finish_words):
+        start_of_end = get_end_start_pos(args, finish_search_words, frag_finish_words)
+        if start_of_end == len(finish_search_words):
             start_of_end = None  # not found
-        elif positions[1] is not None:
+        else:
+            start_of_end += search_from
+        if start_of_end is not None and positions[1] is not None:
             # Genuine finish match: record the book's first word of the end fragment.
-            end_start_word = complete_finish_words[start_of_end] if start_of_end < len(complete_finish_words) else None
+            end_start_word = (edge_candidates(complete_finish_words, finish_joiners, start_of_end, start_of_end)
+                              if start_of_end < len(complete_finish_words) else None)
     else:
         start_of_end = None
 
     if positions[1] is None:
         final_finishing_pos = len(complete_finish_words) - 1
     else:
-        _, final_finishing_pos = get_trim_parameters(args, complete_finish_words, frag_finish_words)
+        _, final_finishing_pos = get_trim_parameters(args, finish_search_words, frag_finish_words)
+        final_finishing_pos += search_from
 
     finish_found = positions[1] is not None
     edge_words = (start_end_word, end_start_word, finish_found)
@@ -1140,150 +1157,163 @@ def trim_lines(args, final_lines, tokens, positions, prev, use_prev):
             to_pos = start_of_end
         else:
             to_pos = len(complete_start_words)
-        middle_words = complete_start_words[from_pos:to_pos]
-        rest_of_first = " ".join(middle_words)
-        prev_pos = final_finishing_pos + (from_pos - 1 if from_pos > 0 else 0)
+        rest_of_first = join_pieces(complete_start_words, start_joiners, from_pos, to_pos)
+        # As in text_before: a dash joining the middle to the end fragment is book text.
+        if (rest_of_first and to_pos < len(start_joiners) and not is_space(start_joiners[to_pos])
+                and not starts_with_dash(finish_fragment)):
+            rest_of_first += start_joiners[to_pos].rstrip()
+        prev_pos = final_finishing_pos
         return rest_of_first, [], "", prev_pos, edge_words
     else:
-        rest_of_first = " ".join(complete_start_words[from_pos:])
-        intervening = list(final_lines[1:length - 1])
+        rest_of_first = join_pieces(complete_start_words, start_joiners, from_pos)
+        # Blank spacer paragraphs (the book sets letters and signs off with them) are
+        # dropped, so they don't come out as empty bold paragraphs.
+        intervening = [line for line in final_lines[1:length - 1] if line.strip()]
         if start_of_end is not None:
-            prefix_of_end = " ".join(complete_finish_words[:start_of_end])
+            prefix_of_end = text_before(complete_finish_words, finish_joiners, start_of_end,
+                                        keep_dash=not starts_with_dash(finish_fragment))
         else:
-            prefix_of_end = " ".join(complete_finish_words)
+            prefix_of_end = join_pieces(complete_finish_words, finish_joiners)
         prev_pos = final_finishing_pos
         return rest_of_first, intervening, prefix_of_end, prev_pos, edge_words
 
-def get_trim_parameters(args, complete_words, fragment_words):
-    first_case = None
+# What separates the pieces of a book line: whitespace (including non-breaking
+# spaces) or a run of hyphens/dashes, with any whitespace around it. These are the
+# places clean_fragment turns into spaces, so pieces line up with cleaned tokens.
+JOINER_REGEX = re.compile(r"(\s*[-\u2010\u2011\u2013\u2014]+\s*|\s+)")
 
-    # Skip leading fragment words that clean to empty (e.g. a bare '"' or "'").
-    # They carry no alphanumeric content and cannot match any book word, so searching
-    # on them always fails and the fallback (from_pos = end of line) is wrong.
-    skip = 0
-    while skip < len(fragment_words) and not clean_fragment(args, fragment_words[skip], ["total"]):
-        skip += 1
-    effective_fragment = fragment_words[skip:]
-    if not effective_fragment:
-        return 0, len(complete_words) - 1
+def split_pieces(line):
+    """Split a book line into (pieces, joiners) for trimming.
 
-    # Use total mode so punctuation differences (e.g. "trips" vs "trips.") don't
-    # prevent a match — consistent with get_end_start_pos.
-    first_word = clean_fragment(args, effective_fragment[0], ["total"])
-    for i, complete_word in enumerate(complete_words):
-        clean_comp_word = clean_fragment(args, complete_word, ["total"])
+    joiners[i] is the text between pieces[i - 1] and pieces[i] (joiners[0] is "").
+    Splitting at dashes and hyphens as well as spaces lets a cut fall inside
+    "too—Mr." or "electric-blue", and join_pieces puts back exactly what the book had.
+    """
+    parts = JOINER_REGEX.split(line)
+    return parts[0::2], [""] + parts[1::2]
 
-        if clean_comp_word == first_word:
-            if first_case is None:
-                first_case = i
-            positions = compare_fragment(args, complete_words, effective_fragment, i)
-            if positions is not None:
-                return positions
+def join_pieces(pieces, joiners, start=0, end=None):
+    """Book text of pieces[start:end] with their joiners. The joiner before
+    pieces[start] is left off: at a cut, the fic's own text stands on that side."""
+    end = len(pieces) if end is None else end
+    if start >= end:
+        return ""
+    return pieces[start] + "".join(joiners[i] + pieces[i] for i in range(start + 1, end))
 
-    if first_case is not None:
-        return first_case, len(complete_words) - 1
-    else:
-        return 0, len(complete_words) - 1
+def is_space(joiner):
+    return joiner == "" or joiner.isspace()
 
-def get_end_start_pos(args, complete_words, fragment_words):
-    """Find where fragment_words starts in complete_words using total-mode comparison.
-    Returns the index into complete_words, or len(complete_words) if not found.
+def attached_end(args, pieces, joiners, index):
+    """Extend index over punctuation-only pieces fastened to it by a dash, like the
+    "—”" of "didn’t—”", so a cut after a word keeps its trailing punctuation."""
+    while (index + 1 < len(pieces) and not is_space(joiners[index + 1])
+           and not clean_fragment(args, pieces[index + 1], ["total"])):
+        index += 1
+    return index
 
-    Operates on the whole line rather than word-by-word so that em-dash compounds
-    like 'sword—Mr.' split into two tokens instead of merging to 'swordMr'."""
-    # Clean each fragment word; a single fic word may expand to multiple tokens (e.g. after '--').
-    clean_frag_tokens = []
-    for fw in fragment_words:
-        clean_frag_tokens.extend(clean_fragment(args, fw, ["total"]).split())
-    clean_frag_tokens = [w for w in clean_frag_tokens if w]
-    if not clean_frag_tokens:
-        return len(complete_words)
+def text_before(pieces, joiners, index, keep_dash=True):
+    """Book text before pieces[index]. A dash joining it to the cut is book text the
+    fic's fragment usually doesn't carry ("too—" before "Mr."), so it's kept, unless
+    keep_dash is False because the fragment brings its own (see starts_with_dash)."""
+    text = join_pieces(pieces, joiners, 0, index)
+    if keep_dash and index < len(joiners) and not is_space(joiners[index]):
+        text += joiners[index].rstrip()
+    return text
 
-    # Clean the whole book line as one string so em-dash compounds split correctly.
-    clean_line_tokens = clean_fragment(args, " ".join(complete_words), ["total"]).split()
+def starts_with_dash(fragment):
+    """True when the fic's fragment opens with its own dash, like "- it sounds"."""
+    return re.match(r"\s*[-\u2010\u2011\u2013\u2014]", fragment) is not None
 
-    # Find the fragment token sequence in the line tokens.
-    # The last fragment token is matched as a prefix to handle truncated possessives
-    # (e.g. fic "Kronos'" cleans to "kronos"; book "Kronos's" cleans to "kronoss") and
-    # cut-off words ("toward" vs "towards", "was" vs "wasn't").
-    first_token = clean_frag_tokens[0]
-    last_idx = len(clean_frag_tokens) - 1
-    match_pos = None
-    for i, token in enumerate(clean_line_tokens):
-        if token != first_token:
-            continue
-        match = True
-        for j in range(len(clean_frag_tokens)):
-            if i + j >= len(clean_line_tokens):
-                match = False
-                break
-            line_token = clean_line_tokens[i + j]
-            frag_token = clean_frag_tokens[j]
-            if j == last_idx:
-                if not line_token.startswith(frag_token):
-                    match = False
-            elif line_token != frag_token:
-                match = False
-                break
-        if match:
-            match_pos = i
-            break
+def edge_candidates(pieces, joiners, first, last):
+    """The book's versions of an edge word for fix_edge_word: the whole space-delimited
+    word around pieces[first:last + 1] (e.g. "“Iris-messaging,”"), then just those
+    pieces (e.g. "Blood.”" when the fic split "Half-Blood" into two words)."""
+    start, end = first, last
+    while start > 0 and not is_space(joiners[start]):
+        start -= 1
+    while end + 1 < len(pieces) and not is_space(joiners[end + 1]):
+        end += 1
+    return (join_pieces(pieces, joiners, start, end + 1), join_pieces(pieces, joiners, first, last + 1))
 
-    if match_pos is None:
-        return len(complete_words)
+def clean_tokens(args, words):
+    """Total-mode tokens of words, cleaned as one string.
 
-    # Map the clean-token position back to an original word index.
+    Cleaning can add or remove spaces ("electric-blue" → "electric blue",
+    "sword—Mr." → "sword mr", a bare "“" → nothing), so a word's token count
+    isn't always one. Comparing tokens rather than words keeps the fic and the
+    book in step regardless.
+    """
+    return clean_fragment(args, " ".join(words), ["total"]).split()
+
+def token_to_word(args, complete_words, token_index):
+    """Index of the word in complete_words that holds token token_index of
+    clean_tokens(complete_words), or len(complete_words) if there's no such token."""
     token_count = 0
-    for k, orig_word in enumerate(complete_words):
-        n_toks = len(clean_fragment(args, orig_word, ["total"]).split())
-        if token_count + n_toks > match_pos:
+    for k, word in enumerate(complete_words):
+        token_count += len(clean_fragment(args, word, ["total"]).split())
+        if token_count > token_index:
             return k
-        token_count += n_toks
     return len(complete_words)
 
-# TODO get this to skip empty strings that are just punctuation in our comparisons, in order to eliminate uneven punctuation cases.
-# Alternatively, just have an index j for the comp index and only increment it when
-# a comparison occurs between freq and comp (or if the comp string is empty).
-def compare_fragment(args, complete, fragment, starting_pos):
-    # Here, complete and fragment are the lists.
-    # Total mode strips all punctuation so "trips" matches "trips." etc.
-    for i, fragment_word in enumerate(fragment):
-        clean_frag_word = clean_fragment(args, fragment_word, ["total"])
+def find_token_sequence(line_tokens, frag_tokens):
+    """Token index where frag_tokens first occurs in line_tokens, or None.
 
-        if len(complete) <= starting_pos + i:
-            return None
-        clean_comp_word = clean_fragment(args, complete[starting_pos + i], ["total"])
-
-        if clean_frag_word != clean_comp_word:
-            return None
-
+    The last fragment token is matched as a prefix to handle truncated possessives
+    (e.g. fic "Kronos'" cleans to "kronos"; book "Kronos's" cleans to "kronoss") and
+    cut-off words ("toward" vs "towards", "was" vs "wasn't", "think" vs "thinking").
     """
-    # Non-functional skip empty strings code.
-    j = starting_pos
-    for i, fragment_word in enumerate(fragment):
-        clean_frag_word = clean_fragment(args, fragment_word, ["total"])
-        if clean_frag_word == "":
-            continue
+    last = len(frag_tokens) - 1
+    for i in range(len(line_tokens) - last):
+        if all(line_tokens[i + j] == frag_tokens[j] for j in range(last)) \
+                and line_tokens[i + last].startswith(frag_tokens[last]):
+            return i
+    return None
 
-        word_found = False
-        while word_found == False:
-            if len(complete) <= starting_pos + j:
-                return None
-            clean_comp_word = clean_fragment(args, complete[starting_pos + j], ["total"])
+def locate_fragment(args, complete_words, fragment_words):
+    """(first_word, last_word) indexes of fragment_words within complete_words, or None.
 
-            if clean_comp_word == "":
-                j += 1
-            else:
-                word_found = True
-
-        if clean_frag_word != clean_comp_word:
-            return None
+    Matching is done on cleaned tokens (see clean_tokens), so a hyphenated or
+    dash-joined book word lines up with the fic's two words, and words that clean
+    to nothing, like a bare quote mark, are skipped on both sides. Failing that, it
+    tries again ignoring spaces (see find_spaceless), for words the fic joined. A match that
+    starts or ends partway through a book word covers that whole word.
     """
+    frag_tokens = clean_tokens(args, fragment_words)
+    if not frag_tokens:
+        return None
+    line_tokens = clean_tokens(args, complete_words)
+    match = find_token_sequence(line_tokens, frag_tokens)
+    if match is not None:
+        first, last = match, match + len(frag_tokens) - 1
+    else:
+        # Second attempt ignoring where the spaces fall, as lookup_fragments does.
+        spaceless = find_spaceless(line_tokens, frag_tokens)
+        if spaceless is None:
+            return None
+        first, last = spaceless
+    return token_to_word(args, complete_words, first), token_to_word(args, complete_words, last)
 
+def get_trim_parameters(args, complete_words, fragment_words):
+    """(first_word, last_word) of fragment_words in complete_words (see locate_fragment).
 
+    When it isn't found, the end falls back to the last word, and the start to the
+    first word holding the fragment's first token (or 0 when there's none).
+    """
+    located = locate_fragment(args, complete_words, fragment_words)
+    if located is not None:
+        return located
 
+    frag_tokens = clean_tokens(args, fragment_words)
+    line_tokens = clean_tokens(args, complete_words)
+    if frag_tokens and frag_tokens[0] in line_tokens:
+        return token_to_word(args, complete_words, line_tokens.index(frag_tokens[0])), len(complete_words) - 1
+    return 0, len(complete_words) - 1
 
-    return starting_pos, starting_pos + len(fragment) - 1
+def get_end_start_pos(args, complete_words, fragment_words):
+    """Index of the word in complete_words where fragment_words starts (see
+    locate_fragment), or len(complete_words) if not found."""
+    located = locate_fragment(args, complete_words, fragment_words)
+    return len(complete_words) if located is None else located[0]
 
 
 def filter_by_middle(start_instances, finish_instances, middle_instances):

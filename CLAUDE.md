@@ -76,7 +76,7 @@ Some fic epubs use plain `<p>` tags rather than `<p class=...>`, which is why th
 
 - `book_arrays`: `BookArrays` — behaves like `list[list[str]]` via `__getitem__`/`__iter__`/`__len__` (so `book_arrays[chapter][line]` gives raw text as before), but also exposes pre-cleaned versions of every line for fast lookup: `.total`, `.tags` (`LOOKUP_TAGS_MODES`), `.spaceless` (total with spaces removed) and `.spaceless_chapters` (each chapter's spaceless lines in one string, to rule a chapter out in one test)
 - `instances`: `list[list[tuple[int, int]]]` — one inner list per fragment; each entry is `(chapter_index, line_index)` pointing into `book_arrays`. `instances[0]` is the start fragment, `instances[-1]` is the finish fragment, and `instances[1:-1]` are any middle fragments.
-- `prev`: `[chapter: int, line: int, word_pos: int]` — position of the last word of the previous matched quote, used to narrow candidates for the next one
+- `prev`: `[chapter: int, line: int, word_pos: int]` — position of the last word of the previous matched quote, used to narrow candidates for the next one. `word_pos` indexes the line's pieces (see `split_pieces` under Fragment trimming), not its space-separated words.
 
 ### Processing pipeline (per fic chapter)
 
@@ -125,6 +125,12 @@ A span longer than `MAX_UNCONFIRMED_SPAN` paragraphs is restored only when both 
 
 `assemble_line` propagates `edge_words` as its 4th return value; callers that don't need it use `_`.
 
-`get_trim_parameters` skips leading fragment words that clean to empty (e.g. a bare `"` or `'`) before anchoring the search. Without this, fragments starting with a quote character would always fall back to `from_pos = end of line`, producing an empty `rest_of_first`.
+Book lines are trimmed as **pieces**, not space-separated words: `split_pieces` splits at whitespace (including non-breaking spaces) *and* at hyphens and dashes, recording each joiner, and `join_pieces` rebuilds exactly what the book had. That lets a cut fall inside "too—Mr." or "lead.\xa0They" instead of dropping the whole word. At a cut:
+- after a start fragment, the joiner is left off (the fic's own text stands there), but punctuation fastened on by a dash stays with its word (`attached_end`: the "—”" of "didn't—”");
+- before a finish fragment, a dash joining it is kept as book text ("tourists—"), unless the fic's fragment opens with its own dash (`text_before`, `starts_with_dash`);
+- blank spacer paragraphs between the ends are dropped rather than emitted as empty bold paragraphs;
+- on a single line, the finish is only searched for after the start.
 
-`fic_edges` gives the fic's own text either side of the gaps, dropping a punctuation-only edge since the book line carries its own.
+`locate_fragment` finds a fragment in a line by comparing **cleaned tokens**, not words (cleaning can add or remove spaces, e.g. "electric-blue" → two tokens, a bare `“` → none), allows the last token to be a prefix, and falls back to `find_spaceless`. `get_trim_parameters` and `get_end_start_pos` are both built on it; when it fails, `get_trim_parameters` returns `(first word holding the fragment's first token, last word)`, which leaves `rest_of_first` empty.
+
+`edge_words` hold two candidates per side (`edge_candidates`): the whole space-separated book word ("“Iris-messaging,”") then just the matched pieces ("Blood.”" when the fic split "Half-Blood"). `fix_edge_word` uses the first that matches the fic's edge word apart from case and punctuation. `fic_edges` gives the fic's own text either side of the gaps, dropping a punctuation-only edge since the book line carries its own.
