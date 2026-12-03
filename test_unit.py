@@ -766,6 +766,32 @@ class TestChooseByProximity:
         assert el.choose_by_proximity([], [(0, 1)]) == ([], [(0, 1)])
         assert el.choose_by_proximity([(0, 1)], []) == ([(0, 1)], [])
 
+    def test_skips_a_finish_that_no_start_precedes(self):
+        # The finish occurs early in the chapter too; pairing with that one would
+        # invent a start at line 20, where the start was never found.
+        assert el.choose_by_proximity([(20, 177)], [(20, 20), (20, 186)]) == ([(20, 177)], [(20, 186)])
+
+    def test_keeps_the_first_finish_when_a_start_precedes_it(self):
+        starts, finishes = [(0, 2), (0, 50)], [(0, 5), (0, 51)]
+        assert el.choose_by_proximity(starts, finishes) == ([(0, 2)], [(0, 5)])
+
+
+class TestTrimMissReport:
+    def test_unplaceable_start_is_reported(self, capsys):
+        el.trim_lines(make_args(verbose=True), ["Instantly, I felt better. Strength surged back."],
+                      ['"Someone inside the Camp."', "Instantly, I felt better."], ((0, 0), (0, 0)), None, False)
+        assert "Trim Not Found: start" in capsys.readouterr().out
+
+    def test_placed_fragments_are_not_reported(self, capsys):
+        el.trim_lines(make_args(verbose=True), ["alpha beta gamma delta epsilon"],
+                      ["alpha beta", "delta epsilon"], ((0, 0), (0, 0)), None, False)
+        assert "Trim Not Found" not in capsys.readouterr().out
+
+    def test_finish_not_found_in_the_book_is_not_reported(self, capsys):
+        el.trim_lines(make_args(verbose=True), ["alpha beta gamma", "delta epsilon"],
+                      ["alpha beta", "zeta eta theta"], ((0, 0), None), None, False)
+        assert "Trim Not Found" not in capsys.readouterr().out
+
 
 class TestFilterByMiddle:
     def test_no_middle_instances_passthrough(self):

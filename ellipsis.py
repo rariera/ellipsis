@@ -1338,6 +1338,8 @@ def trim_lines(args, final_lines, tokens, positions, prev, use_prev):
         # edge anchored on a later fragment, so the paragraph is taken from the start.
         from_pos = 0
     else:
+        if locate_fragment(args, complete_start_words, frag_start_words) is None:
+            report_trim_miss(args, "start", start_fragment, final_lines[0])
         start_of_start, end_of_start = get_trim_parameters(args, complete_start_words, frag_start_words)
         attached = attached_end(args, complete_start_words, start_joiners, end_of_start)
         from_pos = attached + 1
@@ -1355,6 +1357,8 @@ def trim_lines(args, final_lines, tokens, positions, prev, use_prev):
         start_of_end = get_end_start_pos(args, finish_search_words, frag_finish_words)
         if start_of_end == len(finish_search_words):
             start_of_end = None  # not found
+            if positions[1] is not None:
+                report_trim_miss(args, "finish", finish_fragment, final_lines[length - 1])
         else:
             start_of_end += search_from
         if start_of_end is not None and positions[1] is not None:
@@ -1514,6 +1518,12 @@ def locate_fragment(args, complete_words, fragment_words):
             return None
         first, last = spaceless
     return token_to_word(args, complete_words, first), token_to_word(args, complete_words, last)
+
+def report_trim_miss(args, side, fragment, line):
+    """Verbose notice that trim_lines couldn't place a fragment in the paragraph its
+    lookup found it in, so get_trim_parameters' fallback decides the cut instead.
+    That shouldn't happen; when it does, it's usually a wrong instance choice."""
+    do_print(args, f"Trim Not Found: {side} {fragment!r} in {line!r}")
 
 def get_trim_parameters(args, complete_words, fragment_words):
     """(first_word, last_word) of fragment_words in complete_words (see locate_fragment).
@@ -1682,7 +1692,10 @@ def choose_by_proximity(start_instances, finish_instances):
     start_options = get_line_numbers(start_instances)
     finish_options = get_line_numbers(finish_instances)
 
-    target = finish_options[0]
+    # The first finish with a start at or before it: a finish that no start precedes
+    # can't end this quote, and pairing with it would invent a start at its line.
+    target = next((finish for finish in finish_options
+                   if any(start <= finish for start in start_options)), finish_options[0])
     closest = None
     closest_diff = None
 
