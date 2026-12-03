@@ -185,6 +185,18 @@ class TestFindCommonChapters:
 # Section 2: search.py — clean_fragment branches
 # ===========================================================================
 
+class TestCleanFragmentHyphens:
+    def test_total_mode_turns_hyphens_into_spaces(self):
+        assert sr.clean_fragment(make_args(), "Half-Blood Hill", ["total"]) == "half blood hill"
+
+    def test_hyphens_mode_keeps_other_punctuation(self):
+        assert sr.clean_fragment(make_args(), "Half-Blood, Hill.", ["tags", "hyphens"]) == "Half Blood, Hill."
+
+    def test_punc_mode_keeps_hyphens(self):
+        # punc text is output, or split into words aligned with book words.
+        assert sr.clean_fragment(make_args(), "Half-Blood Hill", ["punc", "tags"]) == "Half-Blood Hill"
+
+
 class TestCleanFragment:
     def test_removes_html_tags_with_tags_mode(self):
         args = make_args()
@@ -1282,6 +1294,65 @@ class TestChooseByPrevEdgeCases:
 # ===========================================================================
 # Section 19: search.py — lookup_fragments long-fragment branch (lines 36-42)
 # ===========================================================================
+
+class TestLookupWordBoundaries:
+    def test_short_fragment_must_start_on_a_word(self):
+        args = make_args()
+        assert sr.lookup_fragments(args, "he said.", [["Then she said."]]) == []
+
+    def test_short_fragment_may_stop_mid_word(self):
+        # Fics drop letters: "think" for the book's "thinking".
+        args = make_args()
+        assert sr.lookup_fragments(args, "frowned, think", [["I frowned, thinking it over."]]) == [(0, 0)]
+
+    def test_long_fragment_must_start_on_a_word(self):
+        args = make_args()
+        arrays = [["she ran up the hill fast"]]
+        assert sr.lookup_fragments(args, "he ran up the hill", arrays) == []
+
+    def test_dropped_hyphen_still_matches_short(self):
+        args = make_args()
+        assert sr.lookup_fragments(args, "Half Blood", [["Camp Half-Blood is home."]]) == [(0, 0)]
+
+    def test_dropped_hyphen_still_matches_long(self):
+        args = make_args()
+        arrays = [["then hiked up Half-Blood Hill to the pine"]]
+        assert sr.lookup_fragments(args, "hiked up Half Blood Hill", arrays) == [(0, 0)]
+
+    def test_dropped_hyphen_matches_precleaned_arrays(self):
+        args = make_args()
+        arrays = sr.BookArrays([["Camp Half-Blood is home."]],
+                               [[sr.clean_fragment(args, "Camp Half-Blood is home.", ["total"])]],
+                               [[sr.clean_fragment(args, "Camp Half-Blood is home.", sr.LOOKUP_TAGS_MODES)]])
+        assert sr.lookup_fragments(args, "Half Blood", arrays) == [(0, 0)]
+
+
+class TestSpacelessMatching:
+    def test_find_spaceless_joined_word(self):
+        assert sr.find_spaceless(["non", "mortal", "transactions"], ["nonmortal", "transactions"]) == (0, 2)
+
+    def test_find_spaceless_split_word(self):
+        assert sr.find_spaceless(["the", "pileup", "and"], ["pile", "up", "and"]) == (1, 2)
+
+    def test_find_spaceless_must_start_on_a_token(self):
+        assert sr.find_spaceless(["she", "said"], ["he", "said"]) is None
+
+    def test_lookup_falls_back_to_spaceless(self):
+        args = make_args()
+        arrays = [["for non-mortal transactions whatever that meant"]]
+        assert sr.lookup_fragments(args, "for nonmortal transactions", arrays) == [(0, 0)]
+
+    def test_lookup_fallback_ignores_case_and_quote_style(self):
+        args = make_args()
+        assert sr.lookup_fragments(args, 'I said, "who?"', [["I said, “Who?”"]]) == [(0, 0)]
+
+    def test_lookup_fallback_uses_precleaned_arrays(self):
+        args = make_args()
+        text = "for non-mortal transactions whatever that meant"
+        arrays = sr.BookArrays([[text]], [[sr.clean_fragment(args, text, ["total"])]],
+                               [[sr.clean_fragment(args, text, sr.LOOKUP_TAGS_MODES)]])
+        assert sr.lookup_fragments(args, "for nonmortal transactions", arrays) == [(0, 0)]
+
 
 class TestLookupFragmentsLong:
     def test_long_fragment_found(self):

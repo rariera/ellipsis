@@ -19,6 +19,10 @@ class BookArrays:
         self.raw = raw      # list[list[str]] original paragraph text
         self.total = total  # list[list[str]] total-mode cleaned
         self.tags = tags    # list[list[str]] tags-mode cleaned
+        # total-mode text with the spaces taken out, for spaceless_match
+        self.spaceless = [[line.replace(" ", "") for line in chapter] for chapter in total]
+        # Each chapter's spaceless lines in one string, for a fast first check.
+        self.spaceless_chapters = ["\n".join(chapter) for chapter in self.spaceless]
 
     def __getitem__(self, idx):
         return self.raw[idx]
@@ -28,6 +32,14 @@ class BookArrays:
 
     def __iter__(self):
         return iter(self.raw)
+
+
+# Modes for short-fragment lookups: punctuation is kept, but hyphens become spaces so
+# a fic's "Half Blood" matches the book's "Half-Blood" (see clean_fragment).
+LOOKUP_TAGS_MODES = ["tags", "hyphens"]
+
+# Hyphen characters: ASCII, Unicode hyphen, non-breaking hyphen.
+HYPHENS = ("-", "\u2010", "\u2011")
 
 
 def make_book_array(htmls, args=None):
@@ -52,7 +64,7 @@ def make_book_array(htmls, args=None):
             text = para.get_text()
             raw_paras.append(text)
             total_paras.append(clean_fragment(args, text, ["total"]))
-            tags_paras.append(clean_fragment(args, text, ["tags"]))
+            tags_paras.append(clean_fragment(args, text, LOOKUP_TAGS_MODES))
         raw.append(raw_paras)
         total_clean.append(total_paras)
         tags_clean.append(tags_paras)
@@ -64,7 +76,17 @@ def lookup_fragments(args, fragment, arrays, preferred_chapter=None):
     # instances = [ (chap, line) tuples for all matches]
     instances = []
     long_fragment = len(fragment.split(" ")) > 3
-    clean_fragment_str = clean_fragment(args, fragment, ["total"] if long_fragment else ["tags"])
+    modes = ["total"] if long_fragment else LOOKUP_TAGS_MODES
+    clean_fragment_str = clean_fragment(args, fragment, modes)
+    # The fragment must start at a word boundary, so "he said" doesn't match inside
+    # "she said". Its end may stop mid-word: fics drop letters ("think" for the
+    # book's "thinking"), and get_end_start_pos allows the same when trimming.
+    pattern = re.compile(r"(?<!\w)" + re.escape(clean_fragment_str))
+
+    def _matches(clean_line):
+        # A plain substring test rules out nearly every line fast; the lookbehind
+        # stops re from using its own literal scan, so it only runs on candidates.
+        return clean_fragment_str in clean_line and pattern.search(clean_line) is not None
 
     # Use pre-cleaned arrays when available (BookArrays), otherwise compute per line.
     precleaned = (arrays.total if long_fragment else arrays.tags) if isinstance(arrays, BookArrays) else None
@@ -72,35 +94,86 @@ def lookup_fragments(args, fragment, arrays, preferred_chapter=None):
     def _clean_line(x, y, raw_line):
         if precleaned is not None:
             return precleaned[x][y]
-        return clean_fragment(args, raw_line, ["total"] if long_fragment else ["tags"])
+        return clean_fragment(args, raw_line, modes)
 
     # Search the preferred chapter first; return immediately on a hit.
     if preferred_chapter is not None and preferred_chapter != -1:
         for y, line in enumerate(arrays[preferred_chapter]):
             clean_line = _clean_line(preferred_chapter, y, line)
-            if long_fragment:
-                if re.findall(clean_fragment_str, clean_line):
-                    instances.append((preferred_chapter, y))
-            else:
-                if clean_fragment_str in clean_line:
-                    instances.append((preferred_chapter, y))
+            if _matches(clean_line):
+                instances.append((preferred_chapter, y))
         if instances:
             return instances
 
     for x, chapter in enumerate(arrays):
         for y, line in enumerate(chapter):
             clean_line = _clean_line(x, y, line)
-            if long_fragment:
-                if re.findall(clean_fragment_str, clean_line):
-                    instances.append((x, y))
-            else:
-                if clean_fragment_str not in clean_line:
-                    continue
+            if _matches(clean_line):
                 instances.append((x, y))
+
+    if not instances:
+        instances = spaceless_lookup(args, fragment, arrays, preferred_chapter)
 
     return instances
 
-# mode: "total" = clean completely, tags = remove tags and fix punc, punc = keep punctuation, "case": total mode, but preserve letter case.
+def find_spaceless(line_tokens, frag_tokens):
+    """Second attempt at matching, ignoring where the spaces fall.
+
+    A fic may join words the book hyphenates ("nonmortal" for "non-mortal") or split
+    ones the book joins ("pile up" for "pileup"), and token-for-token matching misses
+    both. Compares the two with every space removed, accepting only a match that
+    starts at the beginning of a line token, so "he" can't match inside "she".
+    Returns (first_token, last_token) indexes into line_tokens, or None.
+    """
+    target = "".join(frag_tokens)
+    if not target:
+        return None
+    joined = "".join(line_tokens)
+    owner, starts = [], set()
+    for index, token in enumerate(line_tokens):
+        starts.add(len(owner))
+        owner.extend([index] * len(token))
+    position = joined.find(target)
+    while position != -1:
+        if position in starts:
+            return owner[position], owner[position + len(target) - 1]
+        position = joined.find(target, position + 1)
+    return None
+
+
+def spaceless_lookup(args, fragment, arrays, preferred_chapter=None):
+    """lookup_fragments' fallback: instances found by find_spaceless, in total mode."""
+    frag_tokens = clean_fragment(args, fragment, ["total"]).split()
+    target = "".join(frag_tokens)
+    if not target:
+        return []
+    spaceless = arrays.spaceless if isinstance(arrays, BookArrays) else None
+    total = arrays.total if isinstance(arrays, BookArrays) else None
+
+    def _search(x):
+        # Most lookups that reach here find nothing; rule a chapter out in one go.
+        if isinstance(arrays, BookArrays) and target not in arrays.spaceless_chapters[x]:
+            return []
+        found = []
+        for y, line in enumerate(arrays[x]):
+            squashed = spaceless[x][y] if spaceless is not None else None
+            clean_line = total[x][y] if total is not None else clean_fragment(args, line, ["total"])
+            if squashed is None:
+                squashed = clean_line.replace(" ", "")
+            # Cheap check first; the token-start check only runs on a hit.
+            if target in squashed and find_spaceless(clean_line.split(), frag_tokens) is not None:
+                found.append((x, y))
+        return found
+
+    if preferred_chapter is not None and preferred_chapter != -1:
+        found = _search(preferred_chapter)
+        if found:
+            return found
+    return [hit for x in range(len(arrays)) for hit in _search(x)]
+
+
+# mode: "total" = clean completely, tags = remove tags and fix punc, punc = keep punctuation, "case": total mode, but preserve letter case,
+# "hyphens" = turn hyphens into spaces (already done whenever punctuation is stripped).
 def clean_fragment(args, line, modelist):
     string = line
     if "tags" in modelist:
@@ -114,6 +187,15 @@ def clean_fragment(args, line, modelist):
     string = string.replace(u'\xa0', u' ')
     string = string.replace("\n", " ")
 
+    stripping = "total" in modelist or "case" in modelist or (args.punctuation and "punc" not in modelist)
+
+    # Hyphens become spaces for comparison, so "Half-Blood" and a fic's "Half Blood"
+    # clean the same instead of "halfblood" vs "half blood". Only in comparison-only
+    # modes: "punc" text is output or split into words that align with book words.
+    if stripping or "hyphens" in modelist:
+        for hyphen in HYPHENS:
+            string = string.replace(hyphen, " ")
+
     string_parts = string.split(" ")
     non_empty = []
     for part in string_parts:
@@ -123,7 +205,7 @@ def clean_fragment(args, line, modelist):
     string = " ".join(non_empty)
 
 
-    if "total" in modelist or "case" in modelist or (args.punctuation and "punc" not in modelist):
+    if stripping:
         # Normalise dashes and ellipsis characters to spaces so adjacent words don't
         # merge (e.g. "sword—Mr." → "sword Mr", "lie...try" → "lie try").
         string = string.replace("…", " ").replace("—", " ").replace("–", " ").replace("--", " ")
